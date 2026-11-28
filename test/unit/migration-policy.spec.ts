@@ -131,3 +131,50 @@ describe('storage search activation migration policy', () => {
     expect(searchActivationMigration).not.toMatch(/GRANT\s+(?:INSERT|UPDATE|DELETE)[^;]+knowledge_vector_projections/i);
   });
 });
+
+describe('registry recompute serialization migration policy', () => {
+  const migrationPath = resolve(root, 'prisma/migrations/202611280001_serialize_registry_recompute/migration.sql');
+  const serializationMigration = readFileSync(migrationPath, 'utf8');
+
+  it('is additive and leaves the rebuild functions unchanged', () => {
+    expect(serializationMigration).not.toMatch(/\b(?:DROP|TRUNCATE)\b|ALTER\s+TABLE|CREATE\s+OR\s+REPLACE/i);
+  });
+
+  it.each([
+    ['knowledge_spaces', 'BEFORE INSERT OR UPDATE OF parent_id OR DELETE'],
+    ['space_grants', 'BEFORE INSERT OR UPDATE OR DELETE'],
+  ])('locks %s writers before the statement touches rows', (table, events) => {
+    expect(serializationMigration).toMatch(new RegExp(
+      `CREATE TRIGGER "${table}_lock_recompute"\\s+${events} ON "${table}"\\s+FOR EACH STATEMENT EXECUTE FUNCTION "lock_registry_recompute"\\(\\)`,
+    ));
+  });
+
+  const statements = (sql: string): string => sql.replace(/^\s*--.*$/gm, '').trim();
+
+  it('applies as one transaction with a bounded lock wait', () => {
+    const sql = statements(serializationMigration);
+    expect(sql).toMatch(/^BEGIN;\s+SET LOCAL lock_timeout = '5s';\s+CREATE FUNCTION /);
+    expect(sql).toMatch(/\sCOMMIT;$/);
+    expect(sql.match(/^(?:BEGIN|COMMIT);$/gm)).toEqual(['BEGIN;', 'COMMIT;']);
+  });
+
+  it('ships a manual reversal that removes only what the migration adds', () => {
+    const rollback = readFileSync(resolve(migrationPath, '../rollback.sql'), 'utf8');
+    expect(statements(rollback).split(/\n+/)).toEqual([
+      'BEGIN;',
+      "SET LOCAL lock_timeout = '2s';",
+      'DROP TRIGGER IF EXISTS "knowledge_spaces_lock_recompute" ON "knowledge_spaces";',
+      'DROP TRIGGER IF EXISTS "space_grants_lock_recompute" ON "space_grants";',
+      'DROP FUNCTION IF EXISTS "lock_registry_recompute"();',
+      'COMMIT;',
+    ]);
+  });
+
+  it('uses a transaction-scoped two-key advisory lock with a pinned search path', () => {
+    expect(serializationMigration).toMatch(
+      /pg_catalog\.pg_advisory_xact_lock\(\s*pg_catalog\.hashtext\('wiki_arcana'\),\s*pg_catalog\.hashtext\('registry_recompute'\)\s*\)/,
+    );
+    expect(serializationMigration).toMatch(/SET search_path = pg_catalog, public/);
+    expect(serializationMigration).toMatch(/REVOKE EXECUTE ON FUNCTION "lock_registry_recompute"\(\) FROM PUBLIC/);
+  });
+});
