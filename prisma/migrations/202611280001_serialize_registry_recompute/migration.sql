@@ -34,6 +34,16 @@ BEGIN;
 
 SET LOCAL lock_timeout = '5s';
 
+-- LOCK-ORDER RULE (accepted limit). A transaction that writes knowledge_spaces
+-- or space_grants must do so before it takes any other row or advisory lock, or
+-- it must take the registry lock itself first:
+--   SELECT pg_advisory_xact_lock(
+--     hashtext('wiki_arcana'), hashtext('registry_recompute'));
+-- Statements that fire no lock trigger still take row locks: an update of a
+-- column other than parent_id, and SELECT ... FOR UPDATE. A transaction that
+-- starts with one of them and writes later needs the explicit lock first.
+-- Otherwise it can deadlock (40P01) with another registry writer; PostgreSQL
+-- then aborts one of the two transactions.
 CREATE FUNCTION "lock_registry_recompute"() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, public
