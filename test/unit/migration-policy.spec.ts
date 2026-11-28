@@ -149,6 +149,27 @@ describe('registry recompute serialization migration policy', () => {
     ));
   });
 
+  const statements = (sql: string): string => sql.replace(/^\s*--.*$/gm, '').trim();
+
+  it('applies as one transaction with a bounded lock wait', () => {
+    const sql = statements(serializationMigration);
+    expect(sql).toMatch(/^BEGIN;\s+SET LOCAL lock_timeout = '5s';\s+CREATE FUNCTION /);
+    expect(sql).toMatch(/\sCOMMIT;$/);
+    expect(sql.match(/^(?:BEGIN|COMMIT);$/gm)).toEqual(['BEGIN;', 'COMMIT;']);
+  });
+
+  it('ships a manual reversal that removes only what the migration adds', () => {
+    const rollback = readFileSync(resolve(migrationPath, '../rollback.sql'), 'utf8');
+    expect(statements(rollback).split(/\n+/)).toEqual([
+      'BEGIN;',
+      "SET LOCAL lock_timeout = '2s';",
+      'DROP TRIGGER IF EXISTS "knowledge_spaces_lock_recompute" ON "knowledge_spaces";',
+      'DROP TRIGGER IF EXISTS "space_grants_lock_recompute" ON "space_grants";',
+      'DROP FUNCTION IF EXISTS "lock_registry_recompute"();',
+      'COMMIT;',
+    ]);
+  });
+
   it('uses a transaction-scoped two-key advisory lock with a pinned search path', () => {
     expect(serializationMigration).toMatch(
       /pg_catalog\.pg_advisory_xact_lock\(\s*pg_catalog\.hashtext\('wiki_arcana'\),\s*pg_catalog\.hashtext\('registry_recompute'\)\s*\)/,

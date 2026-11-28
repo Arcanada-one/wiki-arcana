@@ -20,6 +20,19 @@
 --
 -- The two-key form is a separate lock space from the single bigint keys used
 -- for per-space locks, so the two cannot collide.
+--
+-- The file is one explicit transaction: without it, Prisma 7.10.1 applies the
+-- statements one by one, and a failure part-way leaves some of the objects in
+-- place. Creating a trigger waits for open writers of that table, and later
+-- writers queue behind the waiting statement. lock_timeout bounds each such
+-- wait, so on a busy database the apply fails cleanly instead of stalling
+-- writers. Both table locks are then held until COMMIT.
+--
+-- Recovery and reversal: docs/how-to/apply-and-reverse-registry-recompute-lock.md
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
 
 CREATE FUNCTION "lock_registry_recompute"() RETURNS trigger
 LANGUAGE plpgsql
@@ -43,3 +56,5 @@ BEFORE INSERT OR UPDATE OR DELETE ON "space_grants"
 FOR EACH STATEMENT EXECUTE FUNCTION "lock_registry_recompute"();
 
 REVOKE EXECUTE ON FUNCTION "lock_registry_recompute"() FROM PUBLIC;
+
+COMMIT;
