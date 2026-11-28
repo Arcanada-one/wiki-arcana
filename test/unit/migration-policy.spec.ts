@@ -131,3 +131,29 @@ describe('storage search activation migration policy', () => {
     expect(searchActivationMigration).not.toMatch(/GRANT\s+(?:INSERT|UPDATE|DELETE)[^;]+knowledge_vector_projections/i);
   });
 });
+
+describe('registry recompute serialization migration policy', () => {
+  const migrationPath = resolve(root, 'prisma/migrations/202611280001_serialize_registry_recompute/migration.sql');
+  const serializationMigration = readFileSync(migrationPath, 'utf8');
+
+  it('is additive and leaves the rebuild functions unchanged', () => {
+    expect(serializationMigration).not.toMatch(/\b(?:DROP|TRUNCATE)\b|ALTER\s+TABLE|CREATE\s+OR\s+REPLACE/i);
+  });
+
+  it.each([
+    ['knowledge_spaces', 'BEFORE INSERT OR UPDATE OF parent_id OR DELETE'],
+    ['space_grants', 'BEFORE INSERT OR UPDATE OR DELETE'],
+  ])('locks %s writers before the statement touches rows', (table, events) => {
+    expect(serializationMigration).toMatch(new RegExp(
+      `CREATE TRIGGER "${table}_lock_recompute"\\s+${events} ON "${table}"\\s+FOR EACH STATEMENT EXECUTE FUNCTION "lock_registry_recompute"\\(\\)`,
+    ));
+  });
+
+  it('uses a transaction-scoped two-key advisory lock with a pinned search path', () => {
+    expect(serializationMigration).toMatch(
+      /pg_catalog\.pg_advisory_xact_lock\(\s*pg_catalog\.hashtext\('wiki_arcana'\),\s*pg_catalog\.hashtext\('registry_recompute'\)\s*\)/,
+    );
+    expect(serializationMigration).toMatch(/SET search_path = pg_catalog, public/);
+    expect(serializationMigration).toMatch(/REVOKE EXECUTE ON FUNCTION "lock_registry_recompute"\(\) FROM PUBLIC/);
+  });
+});
