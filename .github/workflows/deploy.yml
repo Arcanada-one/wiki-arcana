@@ -55,6 +55,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
           persist-credentials: false
+      - name: Runner broker preflight (A2-457)
+        env:
+          BROKER_PREFLIGHT_BIN: /usr/local/sbin/wiki-arcana-deploy
+        run: scripts/ci/runner-broker-preflight.sh
       - name: Resolve Ops Bot key from Vault with network-only fallback
         id: ops-key
         env:
