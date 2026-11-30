@@ -28,12 +28,14 @@ curl() {
   if [[ -n "$BAD_RESPONSE" ]]; then
     printf '{"ref":"refs/heads/main","object":{"type":"commit"}}\n'
   else
-    local note=fixture
+    local note='"fixture"'
     case "$RAW_RESPONSE" in
       nul) printf '\000' ;;
-      invalid-utf8) note=$'\377' ;;
+      invalid-utf8) note=$'"\377"' ;;
+      duplicate-key) note='"fixture","note":"again"' ;;
+      non-json) note=NaN ;;
     esac
-    printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"},"note":"%s"}\n' "$CURRENT_MAIN" "$note"
+    printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"},"note":%s}\n' "$CURRENT_MAIN" "$note"
   fi
   printf '\n%s' "$API_STATUS"
 }
@@ -50,12 +52,12 @@ jq() {
   [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] || return 91
   command jq "$@"
 }
-iconv() {
+python3() {
   [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] &&
     ! printenv github_token >/dev/null || return 92
-  command iconv "$@"
+  command python3 "$@"
 }
-export -f curl sha256sum sudo jq iconv
+export -f curl sha256sum sudo jq python3
 activate() {
   GITHUB_SHA="$1" RELEASE_SHA="$1" bash -c "$activation" <<<fixture-gh-secret
 }
@@ -86,7 +88,7 @@ GITHUB_EVENT_NAME=workflow_dispatch authorize
 grep -qxF authorized=true "$GITHUB_OUTPUT"
 : >"$GITHUB_OUTPUT"
 for event in push workflow_dispatch; do
-  for raw in nul invalid-utf8; do
+  for raw in nul invalid-utf8 duplicate-key non-json; do
     if GITHUB_EVENT_NAME="$event" RAW_RESPONSE="$raw" authorize 2>/dev/null ||
       GITHUB_EVENT_NAME="$event" RAW_RESPONSE="$raw" activate "$newer" 2>/dev/null; then
       printf 'a %s response allowed %s deployment\n' "$raw" "$event" >&2

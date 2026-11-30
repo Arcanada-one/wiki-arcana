@@ -87,6 +87,7 @@ curl() {
       ;;
     *) return 44 ;;
   esac
+  printf '\n200'
 }
 mktemp() {
   if [[ "$*" == "$VERIFIED_RELEASE.XXXXXX" ]]; then

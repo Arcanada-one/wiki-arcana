@@ -42,6 +42,7 @@ it.each(['recorded', 'bootstrap'])('rolls back offline from a %s verified state 
             ;;
           *) printf 'network curl command attempted\\n' >>"$WIKI_ARCANA_BROKER_TEST_ROOT/network"; return 42 ;;
         esac
+        printf '\\n200'
       }
       id() { [[ "$*" == '-u' ]] && printf '0\\n'; }
       install() { [[ "$*" == '-d -o root -g root -m 0755 /run/lock' ]]; }

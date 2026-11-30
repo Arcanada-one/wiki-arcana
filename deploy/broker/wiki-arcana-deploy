@@ -13,6 +13,7 @@ DEPLOY_ROOT='/srv/apps/wiki-arcana'
 RELEASES_DIR='/srv/apps/wiki-arcana/releases'
 CURRENT_LINK='/srv/apps/wiki-arcana/current'
 LOCK_FILE='/run/lock/wiki-arcana-deploy.lock'
+API_DECODER='/usr/local/lib/wiki-arcana-deploy/decode-http-json.py'
 
 # A temporary root is available only when the file is sourced by the test suite.
 # Executing the broker always uses the fixed production paths above.
@@ -23,10 +24,11 @@ if [[ "${BASH_SOURCE[0]}" != "$0" && -n "${WIKI_ARCANA_BROKER_TEST_ROOT:-}" ]]; 
   BUILD_ROOT="$WIKI_ARCANA_BROKER_TEST_ROOT/var/build"
   CHECKOUT="$WIKI_ARCANA_BROKER_TEST_ROOT/var/repo"
   LOCK_FILE="$WIKI_ARCANA_BROKER_TEST_ROOT/lock"
+  API_DECODER="${BASH_SOURCE[0]%/*}/decode-http-json.py"
 fi
 VERIFIED_RELEASE="${CHECKOUT%/*}/verified-release"
 RECOVERY_REQUIRED="${CHECKOUT%/*}/recovery-required"
-readonly SERVICE BUILD_USER REPOSITORY_URL CHECKOUT BUILD_ROOT DEPLOY_ROOT RELEASES_DIR CURRENT_LINK LOCK_FILE VERIFIED_RELEASE RECOVERY_REQUIRED
+readonly SERVICE BUILD_USER REPOSITORY_URL CHECKOUT BUILD_ROOT DEPLOY_ROOT RELEASES_DIR CURRENT_LINK LOCK_FILE API_DECODER VERIFIED_RELEASE RECOVERY_REQUIRED
 
 valid_sha() {
   [[ "${1:-}" =~ ^[[:xdigit:]]{40}$ ]]
@@ -55,6 +57,12 @@ validate_arguments() {
   esac
 }
 
+read_local_json() {
+  curl --disable --noproxy '*' --fail --silent --show-error --connect-timeout 1 --max-time 2 \
+    --write-out '\n%{http_code}' "http://127.0.0.1:4110/$1" |
+    python3 -IBS "$API_DECODER"
+}
+
 health_check() {
   local target="$1"
   local expected_sha="${target##*/}"
@@ -66,11 +74,10 @@ health_check() {
     allow_legacy=true
   fi
   for attempt in {1..10}; do
-    if curl --fail --silent --show-error --connect-timeout 1 --max-time 2 http://127.0.0.1:4110/health |
-      jq -es 'select(length == 1) | .[0] | objects | .status == "ok"' >/dev/null &&
-      identity="$(curl --fail --silent --show-error --connect-timeout 1 --max-time 2 http://127.0.0.1:4110/version |
-        jq -ers --arg sha "$expected_sha" --argjson legacy "$allow_legacy" '
-          select(length == 1) | .[0] | objects | select(.service == "wiki-arcana")
+    if read_local_json health | jq -e '.status == "ok"' >/dev/null &&
+      identity="$(read_local_json version |
+        jq -er --arg sha "$expected_sha" --argjson legacy "$allow_legacy" '
+          select(.service == "wiki-arcana")
           | if .revision == $sha then "revision"
             elif $legacy and (has("revision") | not) then "legacy"
             else empty end
@@ -118,6 +125,10 @@ activate_release() {
   local legacy_policy="${2:-}"
   local previous=''
   command -v jq >/dev/null || { echo 'jq is required for release identity verification' >&2; return 1; }
+  if ! command -v python3 >/dev/null || [[ ! -r "$API_DECODER" ]]; then
+    echo 'python3 and the installed HTTP decoder are required for release identity verification' >&2
+    return 1
+  fi
   if [[ -L "$CURRENT_LINK" ]]; then
     previous="$(readlink -f -- "$CURRENT_LINK")" || return 1
   fi

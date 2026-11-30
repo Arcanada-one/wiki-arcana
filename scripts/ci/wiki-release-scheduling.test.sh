@@ -19,14 +19,16 @@ curl() {
       jq -nc --arg tip "$tip" '{ref:"refs/heads/main",object:{type:"commit",sha:$tip}}'
       ;;
     *'actions/workflows/ci.yml/runs '*)
+      if [[ "${INVALID_RESPONSE:-}" == listing ]]; then printf '\000'; fi
       if [[ "$GITHUB_SHA" == "$OLD" ]]; then
         printf '%s\n' '{"workflow_runs":[]}'
       else
         jq -nc --arg sha "$CURRENT" '{workflow_runs:[{id:42,run_attempt:2,head_sha:$sha,head_branch:"main",event:"push",status:"completed",conclusion:"success"}]}'
       fi
       ;;
-    *'/actions/runs/42/attempts/2/jobs')
-      jq -nc '{jobs:[{name:"signed-release-candidate",status:"completed",conclusion:"success"},{name:"production-storage-image-migration-rehearsal",status:"completed",conclusion:"success"}]}'
+    *'/actions/runs/42/attempts/2/jobs?per_page=100')
+      if [[ "${INVALID_RESPONSE:-}" == jobs ]]; then printf '\000'; fi
+      jq -nc '{total_count:2,jobs:[{name:"signed-release-candidate",status:"completed",conclusion:"success"},{name:"production-storage-image-migration-rehearsal",status:"completed",conclusion:"success"}]}'
       ;;
     *) return 91 ;;
   esac
@@ -71,6 +73,15 @@ for ((tick=0; tick<400; tick++)); do
 done
 [[ -e "$FIXTURE/waiting" ]]
 printf '%s\n' "$CURRENT" >"$FIXTURE/live"
+for response in listing jobs; do
+  : >"$FIXTURE/invalid"
+  if INVALID_RESPONSE="$response" run_ready push "$CURRENT" "$FIXTURE/invalid" >"$FIXTURE/invalid.log" 2>&1; then
+    printf 'malformed %s response allowed authorization\n' "$response" >&2
+    exit 1
+  fi
+  grep -Fq 'Invalid HTTP JSON response' "$FIXTURE/invalid.log"
+  [[ ! -s "$FIXTURE/invalid" && ! -e "$FIXTURE/broker" ]]
+done
 for event in push workflow_dispatch; do
   run_ready "$event" "$CURRENT" "$FIXTURE/$event"
   grep -Fxq 'authorized=true' "$FIXTURE/$event"

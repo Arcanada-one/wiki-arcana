@@ -1,2 +1,4 @@
-3fc4df4dd4766be6830fa6479db6b555d699b429230e727617d09ee6cabe3e20  deploy/broker/wiki-arcana-deploy
-3fc4df4dd4766be6830fa6479db6b555d699b429230e727617d09ee6cabe3e20  /usr/local/sbin/wiki-arcana-deploy
+3733e4d61cf027148250180c093e0b29eef4ef2fd32bdff58d179a59893aa7ba  deploy/broker/wiki-arcana-deploy
+a760487cac56aeb5234d7c5bafaade4f30d78d4423eac7a148cdb0e59f47d795  deploy/broker/decode-http-json.py
+3733e4d61cf027148250180c093e0b29eef4ef2fd32bdff58d179a59893aa7ba  /usr/local/sbin/wiki-arcana-deploy
+a760487cac56aeb5234d7c5bafaade4f30d78d4423eac7a148cdb0e59f47d795  /usr/local/lib/wiki-arcana-deploy/decode-http-json.py

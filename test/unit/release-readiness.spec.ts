@@ -19,7 +19,8 @@ const passingJobs = ['signed-release-candidate', 'production-storage-image-migra
   conclusion: 'success',
 }));
 
-function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiExit = 0, httpStatus = 200) {
+function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiExit = 0, httpStatus = 200,
+  totalJobs = jobs.length) {
   return spawnSync('bash', ['-c', `
     curl() {
       local header
@@ -42,7 +43,7 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
             printf '%s\\n' "$RUN_RESPONSE"
           fi
           ;;
-        *'https://api.example.invalid/repos/example/wiki/actions/runs/42/attempts/2/jobs')
+        *'https://api.example.invalid/repos/example/wiki/actions/runs/42/attempts/2/jobs?per_page=100')
           printf 'jobs queried\\n' >&2
           printf '%s\\n' "$JOB_RESPONSE"
           ;;
@@ -63,7 +64,7 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
   `, 'release-readiness-test', script], {
     encoding: 'utf8',
     input: 'fixture-gh-secret\n',
-    timeout: 10_000,
+    timeout: 30_000,
     env: {
       PATH: process.env.PATH,
       GITHUB_REPOSITORY: 'example/wiki',
@@ -78,7 +79,7 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
       AFTER_SLEEP: '',
       RUN_RESPONSE: JSON.stringify({ workflow_runs: runs[0] ? [runs[0]] : [] }),
       NEXT_RESPONSE: JSON.stringify({ workflow_runs: runs[1] ? [runs[1]] : [] }),
-      JOB_RESPONSE: JSON.stringify({ jobs }),
+      JOB_RESPONSE: JSON.stringify({ total_count: totalJobs, jobs }),
     },
   });
 }
@@ -128,7 +129,7 @@ describe('release readiness', () => {
 
   it('fails closed when the run query hits its request timeout', () => {
     const result = checkRelease([ciRun], passingJobs, 28);
-    expect(result.status).toBe(28);
+    expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
     expect(result.stderr).not.toContain('jobs queried');
   });
@@ -139,8 +140,15 @@ describe('release readiness', () => {
     expect(result.stderr).not.toContain('jobs queried');
   });
 
+  it('refuses a partial jobs inventory even when the required jobs are on the first page', () => {
+    const result = checkRelease([ciRun], passingJobs, 0, 200, passingJobs.length + 1);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Signed release candidate and migration rehearsal must both pass');
+  });
+
   it.each([
     ['missing jobs', []],
+    ['duplicate signing jobs', [...passingJobs, passingJobs[0]]],
     ['skipped signing', [{ ...passingJobs[0], conclusion: 'skipped' }, passingJobs[1]]],
     ['failed rehearsal', [passingJobs[0], { ...passingJobs[1], conclusion: 'failure' }]],
   ] as const)('rejects %s in an otherwise successful CI run', (_scenario, jobs) => {

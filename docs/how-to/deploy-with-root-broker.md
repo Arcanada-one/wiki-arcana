@@ -60,19 +60,22 @@ sudo -n /usr/local/sbin/wiki-arcana-deploy status
 Before enabling automatic deployment, Root installs or reinstalls the
 reviewed identity-checking broker from the exact merged main checkout. The
 checksum manifest pins the reviewed source and installed bytes.
-The readiness and deployment runners need `iconv` and `jq` to validate the
-UTF-8 GitHub response before authorizing a revision.
+The readiness and deployment runners need `python3` and `jq`. The broker
+installs its root-owned decoder alongside the broker. GitHub authorization
+and loopback service checks require a complete HTTP 200 JSON object.
 Run these commands in a dedicated root shell at the checkout root.
 
 ```bash
 set -euo pipefail
 test "$(id -u)" -eq 0
 command -v jq >/dev/null
-head -n 1 deploy/broker/installed.sha256 | sha256sum --check --strict -
+command -v python3 >/dev/null
+grep '  deploy/broker/' deploy/broker/installed.sha256 | sha256sum --check --strict -
 bash deploy/broker/install.sh
 test -f /usr/local/sbin/wiki-arcana-deploy
 test ! -L /usr/local/sbin/wiki-arcana-deploy
 test "$(stat -c '%U:%G:%a' /usr/local/sbin/wiki-arcana-deploy)" = root:root:755
+test "$(stat -c '%U:%G:%a' /usr/local/lib/wiki-arcana-deploy/decode-http-json.py)" = root:root:644
 sha256sum --check --strict deploy/broker/installed.sha256
 visudo -cf /etc/sudoers.d/wiki-arcana-deploy
 sha256sum /usr/local/sbin/wiki-arcana-deploy /etc/sudoers.d/wiki-arcana-deploy
