@@ -13,11 +13,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: deploy-wiki-arcana
-  queue: max
-  cancel-in-progress: false
-
 jobs:
   release-readiness:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.WIKI_AUTO_DEPLOY_ENABLED == 'true')
@@ -35,29 +30,12 @@ jobs:
           persist-credentials: false
       - name: Require exact main-push CI
         id: ready
+        uses: ./.github/actions/deploy-credential
         env:
-          GH_TOKEN: ${{ github.token }}
           WIKI_AUTO_DEPLOY_ENABLED: ${{ vars.WIKI_AUTO_DEPLOY_ENABLED }}
-        run: |
-          set -euo pipefail
-          set +a
-          if [[ "$GITHUB_EVENT_NAME" == push && "${WIKI_AUTO_DEPLOY_ENABLED:-}" != true ]]; then
-            echo "::notice::Automatic Wiki deployment is disabled"
-            exit 0
-          fi
-          export -n github_token
-          github_token="${GH_TOKEN:?}"
-          unset GH_TOKEN
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            bash scripts/wait-for-release-ci.sh <<<"$github_token"
-          fi
-          current="$(scripts/ci/current-deploy-tip.sh <<<"$github_token")"
-          unset github_token
-          if [ "${current}" = false ]; then
-            echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} before authorization"
-            exit 0
-          fi
-          echo 'authorized=true' >>"$GITHUB_OUTPUT"
+        with:
+          operation: readiness
+          credential: ${{ github.token }}
 
   verify-release:
     name: verify-release
@@ -89,6 +67,10 @@ jobs:
     name: deploy-arcana-prod
     needs: [verify-release]
     environment: production
+    concurrency:
+      group: deploy-wiki-arcana
+      queue: max
+      cancel-in-progress: false
     runs-on:
       group: arcana-prd-host
       labels: [self-hosted, linux, arcana-prod, arcana-prd-host]
@@ -128,26 +110,10 @@ jobs:
           severity-overrides: ${{ vars.PREFLIGHT_ARCANA_PROD_OVERRIDES_JSON }}
       - name: Deploy immutable commit to local production host
         id: activation
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          set +a
-          export -n github_token
-          github_token="${GH_TOKEN:?}"
-          unset GH_TOKEN
-          current="$(scripts/ci/current-deploy-tip.sh <<<"$github_token")"
-          unset github_token
-          if [ "${current}" = false ]; then
-            echo 'superseded=true' >>"${GITHUB_OUTPUT}"
-            echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} before deploy"
-            exit 0
-          fi
-          if ! sha256sum --check --strict --status deploy/broker/installed.sha256; then
-            echo '::error::Wiki deploy broker identity mismatch. Root must install and verify the reviewed broker from merged main.' >&2
-            exit 1
-          fi
-          sudo -n /usr/local/sbin/wiki-arcana-deploy deploy "${GITHUB_SHA}"
+        uses: ./.github/actions/deploy-credential
+        with:
+          operation: activation
+          credential: ${{ github.token }}
       - name: Post-deploy health
         if: steps.activation.outputs.superseded != 'true'
         run: |
@@ -175,21 +141,9 @@ jobs:
           echo "wiki-arcana running revision: $GITHUB_SHA"
       - name: Emit deduplicated fatal evidence
         if: failure()
+        uses: ./.github/actions/deploy-credential
         env:
-          OPSBOT_API_KEY_FALLBACK: ${{ secrets.OPSBOT_API_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          set +a
-          export -n fallback key
-          fallback="${OPSBOT_API_KEY_FALLBACK:-}"
-          unset OPSBOT_API_KEY_FALLBACK OPSBOT_API_KEY OPSBOT_KEY
-          key="$(printf '%s\n' "$fallback" | bash scripts/ci-resolve-ops-key.sh)"
-          unset fallback
-          if [[ -z "$key" ]]; then exit 0; fi
-          [[ "$key" != *$'\n'* && "$key" != *$'\r'* ]]
-          payload="$(jq -cn --arg run "$RUN_URL" '{category:"fatal",agent:"wiki-arcana",title:"Wiki Arcana deploy failed",body:("Run: " + $run),dedup_key:"wiki-arcana-deploy-failed"}')"
-          printf 'Authorization: Bearer %s\n' "$key" |
-            curl --disable -fsS --max-time 10 -X POST https://ops.arcanada.ai/events \
-              -H @- -H 'Content-Type: application/json' --data-binary @/dev/fd/3 \
-              3< <(printf '%s' "$payload")
+        with:
+          operation: notify
+          credential: ${{ secrets.OPSBOT_API_KEY }}

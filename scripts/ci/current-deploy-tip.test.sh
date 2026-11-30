@@ -3,14 +3,8 @@ set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
-# Run the actual activation block with fake GitHub and broker commands.
-activation="$(awk '
-  /^        id: activation$/ { step=1 }
-  step && /^        run: \|$/ { shell=1; next }
-  shell && !/^          / { exit }
-  shell { print substr($0, 11) }
-' .github/workflows/deploy.yml)"
-[[ -n "$activation" ]]
+# Run the actual activation script with fake GitHub and broker commands.
+activation="$(cat scripts/ci/wiki-release-activation.sh)"
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf -- "$tmpdir"' EXIT
@@ -52,7 +46,7 @@ jq() {
 }
 export -f curl sha256sum sudo jq
 activate() {
-  GITHUB_SHA="$1" RELEASE_SHA="$1" bash -c "$activation"
+  GITHUB_SHA="$1" RELEASE_SHA="$1" bash -c "$activation" <<<fixture-gh-secret
 }
 
 activate "$newer"

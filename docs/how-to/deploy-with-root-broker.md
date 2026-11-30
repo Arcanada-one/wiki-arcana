@@ -10,16 +10,17 @@ successful `ci.yml` main-push run with the exact commit SHA, including the
 signed release candidate and the storage migration rehearsal in the same CI
 attempt. A failed or cancelled CI run, mismatched evidence, or an expired wait
 blocks automatic deployment. Production deploy workflows share a queue and
-run one at a time. GitHub queues up to 100 pending runs in the group. A
-self-hosted CI runner checks the current `main` tip after CI passes and before
-authorizing production verification. Before calling the broker, the production
-job checks the tip again and verifies the reviewed SHA-256 of both the checkout
-and installed broker. A superseded push succeeds with a notice and
-skips the remaining deployment work. An unavailable or invalid tip fails the
-guard at either check.
+run one at a time. The non-cancelling queue is scoped to the production deploy
+job. Readiness has no deployment queue claim. Pending CI is checked on a
+self-hosted general runner, and live main is read before the first CI query,
+on each subsequent poll and before authorization. A superseded push skips
+without taking the production queue. The production job verifies the installed
+broker SHA-256 and checks live main again immediately before invoking it.
+Failed or invalid tip lookups refuse authorization or activation.
+
 Manual `workflow_dispatch` retains release verification and requires the
-current `main` revision at both tip checks. To recover to an older release,
-use the broker's `rollback` command.
+current `main` revision at both tip checks. It uses the same production
+activation queue as push deploys. This route requires GitHub API access.
 
 Manual production Deploy succeeded on November 24, 28, 29 and 30, 2026.
 The November 30 run logged the broker invocation and verified that the
@@ -55,8 +56,7 @@ sudo -n /usr/local/sbin/wiki-arcana-deploy status
 ```
 
 Before enabling automatic deployment, Root installs or reinstalls the
-reviewed identity-checking broker introduced by #84 from the exact merged
-main checkout. Run these commands in a dedicated root shell at the checkout
+reviewed identity-checking broker from the exact merged main checkout. Run these commands in a dedicated root shell at the checkout
 root. The checksum manifest pins the reviewed source and installed bytes.
 
 ```bash
@@ -90,7 +90,18 @@ directories. The existing systemd unit and environment file stay in place.
 
 For an incident, inspect the active release with `status`, check the service
 with `health`, and roll back to a known release SHA with `rollback <sha>`. The
-workflow also performs its post-deploy health probes and preserves its existing
+broker records the exact last verified revision in the root-owned
+`/var/lib/wiki-arcana-deploy/verified-release` state file after verified
+deployment or rollback. The `rollback` command uses only local Git objects,
+staged releases and loopback health and identity. It takes the same host lock
+as deploy and may select only the recorded revision or a local ancestor of it.
+Missing or unrelated commits, including a newer staged release, are refused.
+When upgrading and the state file is absent, the broker first requires a
+locally healthy current release reporting the exact matching revision to
+establish the starting point. Verify local recovery while qualifying this
+broker. GitHub API availability is irrelevant to this recovery command.
+
+The workflow also performs its post-deploy health probes and preserves its existing
 pre-deploy Vault, Tailscale, time-skew, Docker, memory, load and health checks.
 
 The workflow requires `/version.revision` to equal the exact commit SHA sent

@@ -29,10 +29,20 @@ repo_api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"
 # Limit individual API calls as well as the overall workflow job.
 max_polls=27
 for ((poll = 1; poll <= max_polls; poll++)); do
-  run="$(api --get "${repo_api}/actions/workflows/ci.yml/runs" \
+  current="$(scripts/ci/current-deploy-tip.sh <<<"$github_token")"
+  if [[ "$current" == false ]]; then
+    echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} while awaiting CI"
+    exit 76
+  fi
+  [[ "$current" == true ]]
+  listing="$(api --get "${repo_api}/actions/workflows/ci.yml/runs" \
     --data-urlencode branch=main --data-urlencode event=push \
-    --data-urlencode "head_sha=$GITHUB_SHA" --data-urlencode per_page=1 |
-    jq -c '.workflow_runs | arrays[0]')"
+    --data-urlencode "head_sha=$GITHUB_SHA" --data-urlencode per_page=1)"
+  run="$(jq -cs '
+      if length == 1 and (.[0].workflow_runs | type == "array") then
+        .[0].workflow_runs[0]
+      else error("Expected one workflow run listing") end
+    ' <<<"$listing")"
 
   if [[ "$run" != null ]]; then
     if ! jq -e --arg sha "$GITHUB_SHA" '

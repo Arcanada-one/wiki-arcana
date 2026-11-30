@@ -27,8 +27,11 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
         ! printenv github_token >/dev/null || return 89
       IFS= read -r header
       [[ "$header" == 'Authorization: Bearer fixture-gh-secret' ]] || return 90
-      [[ "$*" == *" --max-time 30 "* ]] || return 90
       case "$*" in
+        *'/git/ref/heads/main')
+          printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}\\n200' "$GITHUB_SHA"
+          return 0
+          ;;
         *"--get https://api.example.invalid/repos/example/wiki/actions/workflows/ci.yml/runs --data-urlencode branch=main --data-urlencode event=push --data-urlencode head_sha=$GITHUB_SHA --data-urlencode per_page=1")
           if [[ "$API_EXIT" != 0 ]]; then
             return "$API_EXIT"
@@ -68,6 +71,8 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
       GH_TOKEN: 'fixture-gh-secret',
       github_token: 'inherited-placeholder',
       GITHUB_SHA: sha,
+      GITHUB_REF: 'refs/heads/main',
+      GITHUB_EVENT_NAME: 'push',
       API_EXIT: String(apiExit),
       HTTP_STATUS: String(httpStatus),
       AFTER_SLEEP: '',

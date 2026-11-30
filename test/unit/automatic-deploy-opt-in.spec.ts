@@ -6,8 +6,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const workflow = readFileSync(resolve(import.meta.dirname, '../../.github/workflows/deploy.yml'), 'utf8');
-const readyStep = workflow.match(/^ {8}id: ready\n[\s\S]*?^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1] ?? '';
-const run = readyStep.replace(/^ {10}/gm, '');
+const run = readFileSync(resolve(import.meta.dirname, '../../scripts/ci/wiki-release-readiness.sh'), 'utf8');
 const eventSha = 'a'.repeat(40);
 
 function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0, event = 'push') {
@@ -42,6 +41,7 @@ function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0,
       ${run}
     `], {
       encoding: 'utf8',
+      input: 'fixture-api-credential\n',
       env: {
         PATH: process.env.PATH,
         GITHUB_OUTPUT: output,
@@ -133,8 +133,7 @@ describe('activation broker identity', () => {
     { installed: 'reviewed broker', checkout: 'older broker', authorized: false },
     { installed: 'reviewed broker', checkout: 'reviewed broker', authorized: true },
   ])('checks installed and checkout bytes before sudo: %j', ({ installed, checkout, authorized }) => {
-    const activation = workflow.match(/^ {8}id: activation\n[\s\S]*?^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1] ?? '';
-    const script = activation.replace(/^ {10}/gm, '');
+    const script = readFileSync(resolve(import.meta.dirname, '../../scripts/ci/wiki-release-activation.sh'), 'utf8');
     const directory = mkdtempSync(join(tmpdir(), 'wiki-activation-broker-'));
     try {
       mkdirSync(join(directory, 'scripts/ci'), { recursive: true });
@@ -157,7 +156,7 @@ describe('activation broker identity', () => {
           printf 'broker called: %s\\n' "$*"
         }
         ${script}
-      `], { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha, GH_TOKEN: 'fixture-api-credential', github_token: 'inherited-placeholder' } });
+      `], { cwd: directory, encoding: 'utf8', input: 'fixture-api-credential\n', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha, GH_TOKEN: 'fixture-api-credential', github_token: 'inherited-placeholder' } });
       if (authorized) {
         expect(result.status, result.stderr).toBe(0);
         expect(result.stdout).toContain(`broker called: -n /usr/local/sbin/wiki-arcana-deploy deploy ${eventSha}`);
@@ -174,8 +173,7 @@ describe('activation broker identity', () => {
 
 describe('fatal deploy evidence', () => {
   it('sends the Ops Bot header via stdin and preserves the JSON request body', () => {
-    const step = workflow.match(/^ {6}- name: Emit deduplicated fatal evidence\n[\s\S]*?^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1] ?? '';
-    const script = step.replace(/^ {10}/gm, '');
+    const script = readFileSync(resolve(import.meta.dirname, '../../scripts/ci/wiki-deploy-notify.sh'), 'utf8');
     const runUrl = 'https://github-fixture.invalid/fixture/wiki/actions/runs/123';
     const result = spawnSync('bash', ['-c', `
       clean_boundary() {
@@ -203,6 +201,7 @@ describe('fatal deploy evidence', () => {
       ${script}
     `], {
       encoding: 'utf8',
+      input: 'fixture-ops-credential\n',
       env: { PATH: process.env.PATH, RUN_URL: runUrl, OPSBOT_API_KEY_FALLBACK: 'fixture-ops-credential',
         fallback: 'inherited-placeholder', key: 'inherited-placeholder',
       },
