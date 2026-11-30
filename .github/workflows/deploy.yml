@@ -21,7 +21,7 @@ jobs:
   release-readiness:
     if: github.event_name == 'push'
     # Leave the self-hosted production runners available for CI and signing.
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, ci-general]
     timeout-minutes: 55
     permissions:
       actions: read
@@ -114,8 +114,20 @@ jobs:
           ops-bot-key: ${{ env.OPSBOT_KEY }}
           severity-overrides: ${{ vars.PREFLIGHT_ARCANA_PROD_OVERRIDES_JSON }}
       - name: Deploy immutable commit to local production host
-        run: sudo -n /usr/local/sbin/wiki-arcana-deploy deploy "${GITHUB_SHA}"
+        id: activation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$(scripts/ci/current-deploy-tip.sh)"
+          if [ "${current}" = false ]; then
+            echo 'superseded=true' >>"${GITHUB_OUTPUT}"
+            echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} before deploy"
+            exit 0
+          fi
+          sudo -n /usr/local/sbin/wiki-arcana-deploy deploy "${GITHUB_SHA}"
       - name: Post-deploy health
+        if: steps.activation.outputs.superseded != 'true'
         run: |
           set -euo pipefail
           # Retry the health probe: systemctl restart returns before the Node

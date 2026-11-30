@@ -19,13 +19,14 @@ const passingJobs = ['signed-release-candidate', 'production-storage-image-migra
   conclusion: 'success',
 }));
 
-function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, ghExit = 0) {
+function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiExit = 0) {
   return spawnSync('bash', ['-c', `
-    gh() {
+    curl() {
+      [[ "$*" == *" --max-time 30 "* ]] || return 90
       case "$*" in
-        "api --method GET repos/example/wiki/actions/workflows/ci.yml/runs -f branch=main -f event=push -f head_sha=$GITHUB_SHA -F per_page=1")
-          if [[ "$GH_EXIT" != 0 ]]; then
-            return "$GH_EXIT"
+        *"--get https://api.example.invalid/repos/example/wiki/actions/workflows/ci.yml/runs --data-urlencode branch=main --data-urlencode event=push --data-urlencode head_sha=$GITHUB_SHA --data-urlencode per_page=1")
+          if [[ "$API_EXIT" != 0 ]]; then
+            return "$API_EXIT"
           fi
           if [[ -n "$AFTER_SLEEP" ]]; then
             printf '%s\\n' "$NEXT_RESPONSE"
@@ -33,23 +34,18 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, ghEx
             printf '%s\\n' "$RUN_RESPONSE"
           fi
           ;;
-        'api repos/example/wiki/actions/runs/42/attempts/2/jobs')
+        *'https://api.example.invalid/repos/example/wiki/actions/runs/42/attempts/2/jobs')
           printf 'jobs queried\\n' >&2
           printf '%s\\n' "$JOB_RESPONSE"
           ;;
         *) return 91 ;;
       esac
     }
-    timeout() {
-      [[ "$1" == 30s ]] || return 90
-      shift
-      "$@"
-    }
     sleep() {
       [[ "$1" == 120 ]] || return 92
       export AFTER_SLEEP=1
     }
-    export -f gh timeout sleep
+    export -f curl sleep
     exec bash "$1"
   `, 'release-readiness-test', script], {
     encoding: 'utf8',
@@ -57,8 +53,10 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, ghEx
     env: {
       PATH: process.env.PATH,
       GITHUB_REPOSITORY: 'example/wiki',
+      GITHUB_API_URL: 'https://api.example.invalid',
+      GH_TOKEN: 'fixture',
       GITHUB_SHA: sha,
-      GH_EXIT: String(ghExit),
+      API_EXIT: String(apiExit),
       AFTER_SLEEP: '',
       RUN_RESPONSE: JSON.stringify({ workflow_runs: runs[0] ? [runs[0]] : [] }),
       NEXT_RESPONSE: JSON.stringify({ workflow_runs: runs[1] ? [runs[1]] : [] }),
@@ -111,8 +109,8 @@ describe('release readiness', () => {
   });
 
   it('fails closed when the run query hits its request timeout', () => {
-    const result = checkRelease([ciRun], passingJobs, 124);
-    expect(result.status).toBe(124);
+    const result = checkRelease([ciRun], passingJobs, 28);
+    expect(result.status).toBe(28);
     expect(result.stdout).toBe('');
     expect(result.stderr).not.toContain('jobs queried');
   });

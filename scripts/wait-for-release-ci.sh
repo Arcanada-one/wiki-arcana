@@ -1,18 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${GITHUB_REPOSITORY:?Repository is required}"
+: "${GITHUB_API_URL:?}" "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
 if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
   echo '::error::A full commit SHA is required to verify release CI' >&2
   exit 1
 fi
 
+api() {
+  curl --fail --silent --show-error --max-time 30 \
+    -H 'Accept: application/vnd.github+json' \
+    -H "Authorization: Bearer ${GH_TOKEN}" \
+    -H 'X-GitHub-Api-Version: 2022-11-28' "$@"
+}
+
+repo_api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"
 # Poll immediately, then wait at most 52 minutes between polls.
 # Limit individual API calls as well as the overall workflow job.
 max_polls=27
 for ((poll = 1; poll <= max_polls; poll++)); do
-  run="$(timeout 30s gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-    -f branch=main -f event=push -f head_sha="$GITHUB_SHA" -F per_page=1 |
+  run="$(api --get "${repo_api}/actions/workflows/ci.yml/runs" \
+    --data-urlencode branch=main --data-urlencode event=push \
+    --data-urlencode "head_sha=$GITHUB_SHA" --data-urlencode per_page=1 |
     jq -c '.workflow_runs | arrays[0]')"
 
   if [[ "$run" != null ]]; then
@@ -31,7 +40,7 @@ for ((poll = 1; poll <= max_polls; poll++)); do
 
       run_id="$(jq -er '.id | numbers | tostring | select(test("^[1-9][0-9]*$"))' <<<"$run")"
       attempt="$(jq -er '.run_attempt | numbers | tostring | select(test("^[1-9][0-9]*$"))' <<<"$run")"
-      if ! timeout 30s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs" |
+      if ! api "${repo_api}/actions/runs/$run_id/attempts/$attempt/jobs" |
         jq -e '
           def passed($name): any(.jobs[]; .name == $name and .status == "completed" and .conclusion == "success");
           passed("signed-release-candidate") and passed("production-storage-image-migration-rehearsal")
