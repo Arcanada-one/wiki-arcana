@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const workflow = readFileSync(resolve(import.meta.dirname, '../../.github/workflows/deploy.yml'), 'utf8');
-const readyStep = workflow.match(/        id: ready\n[\s\S]*?        run: \|\n((?: {10}[^\n]*\n)+)/)?.[1] ?? '';
+const readyStep = workflow.match(/^ {8}id: ready\n[\s\S]*?^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1] ?? '';
 const run = readyStep.replace(/^ {10}/gm, '');
 
 function checkOptIn(value?: string, ciExit = 0) {
