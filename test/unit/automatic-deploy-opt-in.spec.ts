@@ -10,14 +10,15 @@ const readyStep = workflow.match(/^ {8}id: ready\n[\s\S]*?^ {8}run: \|\n((?: {10
 const run = readyStep.replace(/^ {10}/gm, '');
 const eventSha = 'a'.repeat(40);
 
-function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0) {
+function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0, event = 'push') {
   const directory = mkdtempSync(join(tmpdir(), 'wiki-auto-opt-in-'));
   const output = join(directory, 'output');
   try {
     writeFileSync(output, '');
     const result = spawnSync('bash', ['-c', `
       bash() {
-        [[ "$*" == 'scripts/wait-for-release-ci.sh' && ! -v GH_TOKEN ]] || return 90
+        [[ "$*" == 'scripts/wait-for-release-ci.sh' && ! -v GH_TOKEN ]] &&
+          ! printenv github_token >/dev/null || return 90
         [[ "$(cat)" == 'fixture-api-credential' ]] || return 93
         echo 'exact CI queried'
         return "$CI_EXIT"
@@ -31,6 +32,7 @@ function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0)
           return "$TIP_EXIT"
         fi
         jq -cn --arg sha "$MAIN_SHA" '{ref:"refs/heads/main",object:{type:"commit",sha:$sha}}'
+        printf '\\n200'
       }
       jq() {
         [[ ! -v GH_TOKEN && "$*" != *fixture-api-credential* ]] || return 96
@@ -47,11 +49,12 @@ function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0)
         TIP_EXIT: String(tipExit),
         MAIN_SHA: mainSha,
         GITHUB_SHA: eventSha,
-        GITHUB_EVENT_NAME: 'push',
+        GITHUB_EVENT_NAME: event,
         GITHUB_REF: 'refs/heads/main',
         GITHUB_API_URL: 'https://github-fixture.invalid',
         GITHUB_REPOSITORY: 'fixture/wiki',
         GH_TOKEN: 'fixture-api-credential',
+        github_token: 'inherited-placeholder',
         ...(value === undefined ? {} : { WIKI_AUTO_DEPLOY_ENABLED: value }),
       },
     });
@@ -103,13 +106,23 @@ describe('automatic deployment opt-in', () => {
     expect(authorization).toBe('');
   });
 
-  it('requires the readiness output for push only and retains dispatch recovery', () => {
-    expect(workflow).toContain("if: github.event_name == 'push' && vars.WIKI_AUTO_DEPLOY_ENABLED == 'true'");
+  it('checks live main for manual deployment without waiting for automatic release CI', () => {
+    const current = checkOptIn(undefined, 1, eventSha, 0, 'workflow_dispatch');
+    expect(current.result.status).toBe(0);
+    expect(current.result.stdout).not.toContain('exact CI queried');
+    expect(current.authorization).toBe('authorized=true\n');
+
+    const stale = checkOptIn(undefined, 1, 'b'.repeat(40), 0, 'workflow_dispatch');
+    expect(stale.result.status).toBe(1);
+    expect(stale.authorization).toBe('');
+  });
+
+  it('requires readiness authorization for automatic and manual deploys', () => {
+    expect(workflow).toContain("github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.WIKI_AUTO_DEPLOY_ENABLED == 'true')");
     expect(workflow).toContain('authorized: ${{ steps.ready.outputs.authorized }}');
     expect(workflow).toMatch(
-      /github\.event_name == 'push' && needs\.release-readiness\.result == 'success' &&\s+needs\.release-readiness\.outputs\.authorized == 'true'/,
+      /needs\.release-readiness\.result == 'success' &&\s+needs\.release-readiness\.outputs\.authorized == 'true'/,
     );
-    expect(workflow).toContain("github.event_name == 'workflow_dispatch' && needs.release-readiness.result == 'skipped'");
     expect(workflow).toContain('needs: [verify-release]');
   });
 });
@@ -127,7 +140,7 @@ describe('activation broker identity', () => {
       mkdirSync(join(directory, 'scripts/ci'), { recursive: true });
       mkdirSync(join(directory, 'deploy/broker'), { recursive: true });
       writeFileSync(join(directory, 'scripts/ci/current-deploy-tip.sh'),
-        '#!/bin/bash\n[[ ! -v GH_TOKEN && $# == 0 && "$(cat)" == fixture-api-credential ]] || exit 97\nprintf "true\\n"\n',
+        '#!/bin/bash\n[[ ! -v GH_TOKEN && $# == 0 && "$(cat)" == fixture-api-credential ]] && ! printenv github_token >/dev/null || exit 97\nprintf "true\\n"\n',
         { mode: 0o700 });
       const digest = createHash('sha256').update('reviewed broker').digest('hex');
       writeFileSync(join(directory, 'deploy/broker/wiki-arcana-deploy'), checkout);
@@ -144,7 +157,7 @@ describe('activation broker identity', () => {
           printf 'broker called: %s\\n' "$*"
         }
         ${script}
-      `], { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha, GH_TOKEN: 'fixture-api-credential' } });
+      `], { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha, GH_TOKEN: 'fixture-api-credential', github_token: 'inherited-placeholder' } });
       if (authorized) {
         expect(result.status, result.stderr).toBe(0);
         expect(result.stdout).toContain(`broker called: -n /usr/local/sbin/wiki-arcana-deploy deploy ${eventSha}`);
@@ -166,7 +179,8 @@ describe('fatal deploy evidence', () => {
     const runUrl = 'https://github-fixture.invalid/fixture/wiki/actions/runs/123';
     const result = spawnSync('bash', ['-c', `
       clean_boundary() {
-        [[ ! -v OPSBOT_API_KEY_FALLBACK && ! -v OPSBOT_KEY && "$*" != *fixture-ops-credential* ]]
+        [[ ! -v OPSBOT_API_KEY_FALLBACK && ! -v OPSBOT_KEY && "$*" != *fixture-ops-credential* ]] &&
+          ! printenv fallback >/dev/null && ! printenv key >/dev/null
       }
       bash() {
         clean_boundary "$@" || return 89
@@ -189,7 +203,9 @@ describe('fatal deploy evidence', () => {
       ${script}
     `], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, RUN_URL: runUrl, OPSBOT_API_KEY_FALLBACK: 'fixture-ops-credential' },
+      env: { PATH: process.env.PATH, RUN_URL: runUrl, OPSBOT_API_KEY_FALLBACK: 'fixture-ops-credential',
+        fallback: 'inherited-placeholder', key: 'inherited-placeholder',
+      },
     });
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({

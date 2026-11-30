@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set +a
 
 : "${GITHUB_API_URL:?}" "${GITHUB_REPOSITORY:?}"
 unset GH_TOKEN
+export -n github_token
 IFS= read -r github_token
 [[ "$github_token" =~ ^[A-Za-z0-9_.-]+$ ]]
 if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
@@ -11,11 +13,15 @@ if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 api() {
-  printf 'Authorization: Bearer %s\n' "$github_token" |
+  local response
+  response="$(printf 'Authorization: Bearer %s\n' "$github_token" |
     curl --disable --proto '=https' --fail --silent --show-error --max-time 30 \
+      --write-out '\n%{http_code}' \
       -H 'Accept: application/vnd.github+json' \
       -H @- \
-      -H 'X-GitHub-Api-Version: 2022-11-28' "$@"
+      -H 'X-GitHub-Api-Version: 2022-11-28' "$@")" || return
+  [[ "${response##*$'\n'}" == 200 ]] || return 1
+  printf '%s' "${response%$'\n'*}"
 }
 
 repo_api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"

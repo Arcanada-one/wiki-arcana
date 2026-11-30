@@ -3,7 +3,8 @@ set -euo pipefail
 
 env_file="${WIKI_DEPLOY_ENV_FILE:-/srv/apps/wiki-arcana/.env}"
 set +a
-unset OPSBOT_API_KEY_FALLBACK
+unset OPSBOT_API_KEY_FALLBACK OPSBOT_API_KEY OPSBOT_KEY
+export -n fallback
 IFS= read -r fallback || fallback=''
 # The deploy environment is provisioned out of band. Without it, the
 # failure notifier can use its fallback or skip notification.
@@ -16,6 +17,7 @@ unset VAULT_ROLE_ID VAULT_SECRET_ID VAULT_TOKEN
 # shellcheck source=/dev/null
 . "$env_file"
 set +a
+export -n fallback role secret login_payload login_response vault_token secret_response
 : "${VAULT_ADDR:?VAULT_ADDR is required}"
 role="${VAULT_ROLE_ID:?VAULT_ROLE_ID is required}"
 secret="${VAULT_SECRET_ID:?VAULT_SECRET_ID is required}"

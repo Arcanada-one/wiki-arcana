@@ -17,8 +17,9 @@ job checks the tip again and verifies the reviewed SHA-256 of both the checkout
 and installed broker. A superseded push succeeds with a notice and
 skips the remaining deployment work. An unavailable or invalid tip fails the
 guard at either check.
-Manual `workflow_dispatch` remains available for recovery and starts with
-the existing release verification.
+Manual `workflow_dispatch` retains release verification and requires the
+current `main` revision at both tip checks. To recover to an older release,
+use the broker's `rollback` command.
 
 Manual production Deploy succeeded on November 24, 28, 29 and 30, 2026.
 The November 30 run logged the broker invocation and verified that the
@@ -38,7 +39,10 @@ The production deploy workflow runs its host preflight and asks the root-owned
 commit reachable from `main`, builds it as the isolated `wiki-arcana-build`
 account, installs a root-owned release, switches `current` atomically, restarts
 the service, and probes `/health` and `/version`. A failed activation restores
-the previous release and restarts it.
+the previous release and restarts it. The broker checks the exact revision
+of the activated release and of a restored revision-stamped release through
+`/version`. For legacy releases without revision metadata, recovery checks
+service identity and health.
 
 The `ci-runner-deploy` account can invoke only these broker verbs through
 passwordless sudo:

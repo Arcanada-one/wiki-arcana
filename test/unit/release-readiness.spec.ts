@@ -19,11 +19,12 @@ const passingJobs = ['signed-release-candidate', 'production-storage-image-migra
   conclusion: 'success',
 }));
 
-function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiExit = 0) {
+function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiExit = 0, httpStatus = 200) {
   return spawnSync('bash', ['-c', `
     curl() {
       local header
-      [[ "$*" == *' -H @- '* && "$*" != *fixture-gh-secret* && ! -v GH_TOKEN ]] || return 89
+      [[ "$*" == *' -H @- '* && "$*" != *fixture-gh-secret* && ! -v GH_TOKEN ]] &&
+        ! printenv github_token >/dev/null || return 89
       IFS= read -r header
       [[ "$header" == 'Authorization: Bearer fixture-gh-secret' ]] || return 90
       [[ "$*" == *" --max-time 30 "* ]] || return 90
@@ -44,6 +45,7 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
           ;;
         *) return 91 ;;
       esac
+      printf '\\n%s' "$HTTP_STATUS"
     }
     sleep() {
       [[ "$1" == 120 ]] || return 92
@@ -64,8 +66,10 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
       GITHUB_REPOSITORY: 'example/wiki',
       GITHUB_API_URL: 'https://api.example.invalid',
       GH_TOKEN: 'fixture-gh-secret',
+      github_token: 'inherited-placeholder',
       GITHUB_SHA: sha,
       API_EXIT: String(apiExit),
+      HTTP_STATUS: String(httpStatus),
       AFTER_SLEEP: '',
       RUN_RESPONSE: JSON.stringify({ workflow_runs: runs[0] ? [runs[0]] : [] }),
       NEXT_RESPONSE: JSON.stringify({ workflow_runs: runs[1] ? [runs[1]] : [] }),
@@ -121,6 +125,12 @@ describe('release readiness', () => {
     const result = checkRelease([ciRun], passingJobs, 28);
     expect(result.status).toBe(28);
     expect(result.stdout).toBe('');
+    expect(result.stderr).not.toContain('jobs queried');
+  });
+
+  it('refuses a redirect even when its body describes a successful run', () => {
+    const result = checkRelease([ciRun], passingJobs, 0, 302);
+    expect(result.status).toBe(1);
     expect(result.stderr).not.toContain('jobs queried');
   });
 

@@ -59,7 +59,18 @@ function resolveKey(mode: 'vault' | 'login-network' | 'read-network' | 'denied' 
     `, 'ops-key-fixture', resolver], {
       encoding: 'utf8',
       input: fallback + '\n',
-      env: { PATH: process.env.PATH, WIKI_DEPLOY_ENV_FILE: envFile, MODE: mode },
+      env: {
+        PATH: process.env.PATH,
+        WIKI_DEPLOY_ENV_FILE: envFile,
+        MODE: mode,
+        fallback: 'inherited-placeholder',
+        role: 'inherited-placeholder',
+        secret: 'inherited-placeholder',
+        vault_token: 'inherited-placeholder',
+        login_payload: 'inherited-placeholder',
+        login_response: 'inherited-placeholder',
+        secret_response: 'inherited-placeholder',
+      },
     });
   } finally {
     rmSync(directory, { recursive: true, force: true });
