@@ -1,4 +1,8 @@
 import { Controller, Get } from '@nestjs/common';
+import { existsSync, readFileSync } from 'node:fs';
+
+const revisionFile = new URL('./build-revision.txt', import.meta.url);
+const revision = existsSync(revisionFile) ? readFileSync(revisionFile, 'utf8').trim() : null;
 
 @Controller()
 export class HealthController {
@@ -8,8 +12,8 @@ export class HealthController {
   }
 
   @Get('version')
-  version(): { service: 'wiki-arcana'; version: '0.1.0' } {
-    return { service: 'wiki-arcana', version: '0.1.0' };
+  version(): { service: 'wiki-arcana'; version: '0.1.0'; revision: string | null } {
+    return { service: 'wiki-arcana', version: '0.1.0', revision };
   }
 }
 

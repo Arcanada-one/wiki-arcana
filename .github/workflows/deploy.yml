@@ -108,7 +108,13 @@ jobs:
             sleep 2
           done
           curl -fsS --max-time 5 http://127.0.0.1:4110/health
-          curl -fsS --max-time 5 http://127.0.0.1:4110/version
+          if [[ ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+            ! curl -fsS --max-time 5 http://127.0.0.1:4110/version |
+              jq -es --arg revision "$GITHUB_SHA" 'length == 1 and .[0].revision == $revision' >/dev/null; then
+            echo "::error::wiki-arcana /version did not report deployed revision $GITHUB_SHA" >&2
+            exit 1
+          fi
+          echo "wiki-arcana running revision: $GITHUB_SHA"
       - name: Emit deduplicated fatal evidence
         if: failure() && env.OPSBOT_KEY != ''
         env:

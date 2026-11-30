@@ -33,6 +33,6 @@ describe('server baseline', () => {
   it('returns stable health and version payloads', () => {
     const controller = new HealthController();
     expect(controller.health()).toEqual({ status: 'ok' });
-    expect(controller.version()).toEqual({ service: 'wiki-arcana', version: '0.1.0' });
+    expect(controller.version()).toEqual({ service: 'wiki-arcana', version: '0.1.0', revision: null });
   });
 });
