@@ -14,6 +14,7 @@ readonly ENVIRONMENT_FILE='/etc/wiki-arcana/environment'
 [[ "$(id -u)" -eq 0 ]] || { echo 'must run as root' >&2; exit 1; }
 require_access_probe_binaries || exit 1
 command -v visudo >/dev/null || { echo 'visudo is required' >&2; exit 1; }
+command -v jq >/dev/null || { echo 'jq is required for release identity verification' >&2; exit 1; }
 id "$RUNNER_USER" >/dev/null 2>&1 || { echo 'ci-runner-deploy account is required' >&2; exit 1; }
 [[ -f "$ENVIRONMENT_FILE" ]] || { echo 'wiki-arcana environment file is required for access verification' >&2; exit 1; }
 
