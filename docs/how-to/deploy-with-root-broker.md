@@ -1,6 +1,9 @@
 # Deploy with the root broker
 
-A push to `main` starts Deploy and CI for the same commit. Deploy waits for a
+A push to `main` starts CI and the Deploy workflow. Automatic deployment is
+disabled when the repository variable `WIKI_AUTO_DEPLOY_ENABLED` is unset.
+After Root has verified a production backup restore and the applied schema v0,
+Root can set the variable to `true`. With that opt-in, Deploy waits for a
 successful `ci.yml` main-push run with the exact commit SHA, including the
 signed release candidate and the storage migration rehearsal in the same CI
 attempt. A failed or cancelled CI run, mismatched evidence, or an expired wait
@@ -12,9 +15,18 @@ with a notice and skips deployment and its revision probe.
 Manual `workflow_dispatch` remains available for recovery and starts with
 the existing release verification.
 
-Verified restoration of a production database backup and evidence that schema
-v0 has been applied in production remain open rollout preconditions for the
-owner to verify. CI uses a fixture for the migration rehearsal.
+Manual production Deploy succeeded on November 24, 28, 29 and 30, 2026.
+The November 30 run logged the broker invocation and verified that the
+production host's loopback `/version` reported
+`59e3d9fb17862e01d2ed2106e8d08cd1d2cb56e6`.
+[Nov 24 run 45388164702](https://github.com/Arcanada-one/wiki-arcana/actions/runs/45388164702) ·
+[Nov 28 run 46191817695](https://github.com/Arcanada-one/wiki-arcana/actions/runs/46191817695) ·
+[Nov 29 run 46258023431](https://github.com/Arcanada-one/wiki-arcana/actions/runs/46258023431) ·
+[Nov 30 run 46422295109](https://github.com/Arcanada-one/wiki-arcana/actions/runs/46422295109)
+
+A verified production backup restore and the applied schema v0 evidence are
+still open prerequisites for automatic activation. CI uses a fixture for the
+migration rehearsal.
 
 The production deploy workflow runs its host preflight and asks the root-owned
 `wiki-arcana-deploy` broker to deploy the workflow commit. The broker fetches a

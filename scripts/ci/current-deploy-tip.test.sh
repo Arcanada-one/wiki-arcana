@@ -23,6 +23,10 @@ export GITHUB_OUTPUT="$tmpdir/output" CALLS="$tmpdir/broker"
 export BROKEN_API="" BAD_RESPONSE=""
 
 curl() {
+  local header
+  [[ "$*" == *' -H @- '* && "$*" != *"$GH_TOKEN"* ]] || return 89
+  IFS= read -r header
+  [[ "$header" == "Authorization: Bearer $GH_TOKEN" ]] || return 90
   [[ "$*" == *'https://api.example.invalid/repos/example/repo/git/ref/heads/main' ]] || return 1
   [[ -z "$BROKEN_API" ]] || return 22
   if [[ -n "$BAD_RESPONSE" ]]; then

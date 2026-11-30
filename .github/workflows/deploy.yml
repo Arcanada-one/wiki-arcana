@@ -1,9 +1,10 @@
 name: Deploy
 
-# Pushes to main deploy after successful CI for the same commit.
+# When Root enables WIKI_AUTO_DEPLOY_ENABLED, pushes to main deploy after
+# successful CI for the same commit.
 # Manual dispatch remains available for recovery.
 # A verified production DB backup restore and applied schema v0 remain
-# separate, open rollout preconditions. CI rehearses a fixture migration.
+# rollout preconditions for that opt-in. CI rehearses a fixture migration.
 on:
   push:
     branches: [main]
@@ -19,28 +20,40 @@ concurrency:
 
 jobs:
   release-readiness:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && vars.WIKI_AUTO_DEPLOY_ENABLED == 'true'
     # Leave the self-hosted production runners available for CI and signing.
     runs-on: [self-hosted, linux, ci-general]
     timeout-minutes: 55
     permissions:
       actions: read
       contents: read
+    outputs:
+      authorized: ${{ steps.ready.outputs.authorized }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
           persist-credentials: false
       - name: Require exact main-push CI
+        id: ready
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/wait-for-release-ci.sh
+          WIKI_AUTO_DEPLOY_ENABLED: ${{ vars.WIKI_AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          if [[ "${WIKI_AUTO_DEPLOY_ENABLED:-}" != true ]]; then
+            echo "::notice::Automatic Wiki deployment is disabled"
+            exit 0
+          fi
+          bash scripts/wait-for-release-ci.sh
+          echo 'authorized=true' >>"$GITHUB_OUTPUT"
 
   verify-release:
     name: verify-release
     needs: [release-readiness]
     if: >-
       ${{ !cancelled() &&
-      ((github.event_name == 'push' && needs.release-readiness.result == 'success') ||
+      ((github.event_name == 'push' && needs.release-readiness.result == 'success' &&
+        needs.release-readiness.outputs.authorized == 'true') ||
        (github.event_name == 'workflow_dispatch' && needs.release-readiness.result == 'skipped')) }}
     runs-on:
       group: arcana-prd-host

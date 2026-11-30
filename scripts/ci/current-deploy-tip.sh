@@ -12,12 +12,13 @@ esac
 [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
 : "${GITHUB_API_URL:?}" "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
 
-curl --fail --silent --show-error --max-time 10 \
-  -H 'Accept: application/vnd.github+json' \
-  -H "Authorization: Bearer ${GH_TOKEN}" \
-  -H 'Cache-Control: no-cache' \
-  -H 'X-GitHub-Api-Version: 2022-11-28' \
-  "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" |
+printf 'Authorization: Bearer %s\n' "${GH_TOKEN}" |
+  curl --fail --silent --show-error --max-time 10 \
+    -H 'Accept: application/vnd.github+json' \
+    -H @- \
+    -H 'Cache-Control: no-cache' \
+    -H 'X-GitHub-Api-Version: 2022-11-28' \
+    "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" |
   jq -ers --arg release "$GITHUB_SHA" '
     if length == 1 and .[0].ref == "refs/heads/main" and
        .[0].object.type == "commit" and

@@ -22,6 +22,10 @@ const passingJobs = ['signed-release-candidate', 'production-storage-image-migra
 function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiExit = 0) {
   return spawnSync('bash', ['-c', `
     curl() {
+      local header
+      [[ "$*" == *' -H @- '* && "$*" != *"$GH_TOKEN"* ]] || return 89
+      IFS= read -r header
+      [[ "$header" == "Authorization: Bearer $GH_TOKEN" ]] || return 90
       [[ "$*" == *" --max-time 30 "* ]] || return 90
       case "$*" in
         *"--get https://api.example.invalid/repos/example/wiki/actions/workflows/ci.yml/runs --data-urlencode branch=main --data-urlencode event=push --data-urlencode head_sha=$GITHUB_SHA --data-urlencode per_page=1")

@@ -8,10 +8,11 @@ if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 api() {
-  curl --fail --silent --show-error --max-time 30 \
-    -H 'Accept: application/vnd.github+json' \
-    -H "Authorization: Bearer ${GH_TOKEN}" \
-    -H 'X-GitHub-Api-Version: 2022-11-28' "$@"
+  printf 'Authorization: Bearer %s\n' "${GH_TOKEN}" |
+    curl --fail --silent --show-error --max-time 30 \
+      -H 'Accept: application/vnd.github+json' \
+      -H @- \
+      -H 'X-GitHub-Api-Version: 2022-11-28' "$@"
 }
 
 repo_api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}"
