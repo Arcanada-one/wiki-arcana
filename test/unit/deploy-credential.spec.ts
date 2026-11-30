@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -7,41 +8,55 @@ import { describe, expect, it } from 'vitest';
 const workflows = resolve(import.meta.dirname, '../../.github/workflows');
 const workflow = readFileSync(join(workflows, 'deploy.yml'), 'utf8');
 
-function runBodies(yaml: string): string[] {
-  const lines = yaml.split('\n');
-  return lines.flatMap((line, index) => {
-    const start = /^( *)(- )?run:\s*(.*)$/.exec(line);
-    if (!start) return [];
-    if (!/^[|>]/.test(start[3])) return [start[3]];
-    const indent = start[1].length + (start[2]?.length ?? 0);
-    const block: string[] = [];
-    for (const following of lines.slice(index + 1)) {
-      if (following.trim() && following.length - following.trimStart().length <= indent) break;
-      block.push(following.trim());
+const yaml = createRequire(import.meta.url)('js-yaml') as { loadAll(source: string): unknown[] };
+
+// Structural walk adapted from Shared Workflows' pinned credential fixture.
+// Deny expression interpolation in run bodies. Shell variables are the handoff.
+function runBodies(source: string): string[] {
+  const bodies: string[] = [];
+  const visited = new WeakSet<object>();
+
+  function visit(value: unknown): void {
+    if (value === null || typeof value !== 'object' || visited.has(value)) return;
+    visited.add(value);
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'run' && typeof child === 'string') bodies.push(child);
+      visit(child);
     }
-    return [block.join('\n')];
-  });
+  }
+
+  for (const document of yaml.loadAll(source)) visit(document);
+  return bodies;
 }
 
-function credentialExpressions(script: string): string[] {
-  return [...script.matchAll(/\$\{\{([\s\S]*?)\}\}/g)]
-    .map((match) => match[1])
-    .filter((expression) => /\bsecrets\b|\b(?:github|env|steps)\b[\s\S]*(?:token|secret|credential|password|api[_-]?key|capability)/i.test(expression));
+function checkWorkflow(source: string): void {
+  if (runBodies(source).some((body) => body.includes('${{'))) {
+    throw new Error('GitHub expression inside a workflow run body');
+  }
 }
 
 describe('deploy credential handoff', () => {
   it('keeps credential expressions out of every workflow run body', () => {
-    expect(credentialExpressions('echo ${{ github.token }}')).toHaveLength(1);
-    expect(credentialExpressions('echo ${{ secrets.OPSBOT_API_KEY }}')).toHaveLength(1);
-    expect(credentialExpressions('echo ${{ env.WIKI_STEP_CREDENTIAL }}')).toHaveLength(1);
-    expect(credentialExpressions('echo ${{ steps.auth.outputs.token }}')).toHaveLength(1);
     for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name))) {
-      const bodies = runBodies(readFileSync(join(workflows, file), 'utf8'));
-      for (const body of bodies) expect(credentialExpressions(body), file).toEqual([]);
+      expect(() => checkWorkflow(readFileSync(join(workflows, file), 'utf8')), file).not.toThrow();
     }
     expect(workflow.match(/^ {10}WIKI_STEP_CREDENTIAL: \$\{\{ (github\.token|secrets\.OPSBOT_API_KEY) \}\}$/gm)).toHaveLength(3);
     expect(workflow).not.toContain('with: credential');
     expect(workflow).not.toContain('GITHUB_ENV');
+  });
+
+  it.each([
+    ['quoted key', 'steps:\n  - "run": echo "${{ secrets.CAP }}"'],
+    ['flow mapping', "steps: [{run: 'echo ${{ github.token }}'}]"],
+    ['folded scalar', 'steps:\n  - run: >-\n      echo\n      "${{ steps.auth.outputs.CAP }}"'],
+    ['env alias', 'steps:\n  - env: {CAP: "${{ secrets.X }}"}\n    run: |\n      echo "${{ env.CAP }}"'],
+    ['anchored run value', "steps:\n  - note: &body 'echo ${{ needs.proof.outputs.CAP }}'\n    \"run\": *body"],
+  ])('rejects expression interpolation through %s', (_form, source) => {
+    expect(() => checkWorkflow(source)).toThrow('GitHub expression inside a workflow run body');
+  });
+
+  it('permits a scoped env binding with shell variable expansion in the run body', () => {
+    expect(() => checkWorkflow('steps:\n  - env: {CAP: "${{ secrets.X }}"}\n    run: |\n      send "$CAP"')).not.toThrow();
   });
 
   it.each([

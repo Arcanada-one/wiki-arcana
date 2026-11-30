@@ -12,7 +12,7 @@ source deploy/broker/wiki-arcana-deploy
 git() {
   case "$*" in
     *" fetch "*|*" ls-remote "*)
-      if [[ "$scenario" == rollback* ]]; then
+      if [[ "$scenario" == rollback* || "${offline:-}" == yes ]]; then
         printf 'unexpected network operation\n' >>"$sandbox/network"
         return 40
       fi
@@ -45,8 +45,10 @@ for revision in "$older" "$current" "$candidate"; do
   printf '%s\n' "$revision" >"$RELEASES_DIR/$revision/build-revision.txt"
 done
 ln -s "$RELEASES_DIR/$current" "$CURRENT_LINK"
-printf '%s\n' "$current" >"$VERIFIED_RELEASE"
-chmod 600 "$VERIFIED_RELEASE"
+if [[ "$scenario" != first-deploy-unverified ]]; then
+  printf '%s\n' "$current" >"$VERIFIED_RELEASE"
+  chmod 600 "$VERIFIED_RELEASE"
+fi
 
 id() { [[ "$*" == -u ]] && echo 0; }
 install() { [[ "$*" == '-d -o root -g root -m 0755 /run/lock' ]]; }
@@ -73,7 +75,7 @@ systemctl() {
   local active
   active="$(basename -- "$(readlink -f -- "$CURRENT_LINK")")"
   printf '%s\n' "$active" >>"$sandbox/restarts"
-  if [[ "$scenario" == rollback-unverified && -n "$fault" && "$active" == "$current" ]]; then return 43; fi
+  if [[ "$scenario" == *-unverified && -n "$fault" && "$active" == "$current" ]]; then return 43; fi
 }
 curl() {
   local endpoint
@@ -89,7 +91,9 @@ curl() {
 mktemp() {
   if [[ "$*" == "$VERIFIED_RELEASE.XXXXXX" ]]; then
     case "$fault" in
-      allocate) return 45 ;;
+      allocate)
+        if [[ "$scenario" != first-deploy-unverified || -e "$RECOVERY_REQUIRED" ]]; then return 45; fi
+        ;;
       write) command mktemp -d "$@"; return ;;
     esac
   fi
@@ -115,7 +119,7 @@ if [[ "$scenario" == advance-* || "$scenario" == unavailable || "$scenario" == m
 fi
 
 case "$scenario" in
-  deploy) verb=(deploy "$candidate" push); target="$candidate" ;;
+  deploy|first-deploy-unverified) verb=(deploy "$candidate" push); target="$candidate" ;;
   rollback|rollback-unverified) verb=(rollback "$older"); target="$older" ;;
   *) exit 47 ;;
 esac
@@ -123,7 +127,7 @@ if main "${verb[@]}"; then exit 48; fi
 [[ "$(readlink -f -- "$CURRENT_LINK")" == "$RELEASES_DIR/$current" ]]
 [[ "$(cat "$VERIFIED_RELEASE")" == "$current" ]]
 [[ "$(cat "$sandbox/restarts")" == "$(printf '%s\n%s' "$target" "$current")" ]]
-if [[ "$scenario" == rollback-unverified ]]; then
+if [[ "$scenario" == *-unverified ]]; then
   [[ -d "$RECOVERY_REQUIRED" ]]
   if main health; then exit 49; fi
   result=0
@@ -135,6 +139,11 @@ else
 fi
 printf '%s %s fault kept the previous state\n' "$scenario" "$fault"
 fault=''
+if [[ "$scenario" == first-deploy-unverified ]]; then
+  offline=yes
+  verb=(rollback "$current")
+  target="$current"
+fi
 main "${verb[@]}"
 [[ "$(readlink -f -- "$CURRENT_LINK")" == "$RELEASES_DIR/$target" ]]
 [[ "$(cat "$VERIFIED_RELEASE")" == "$target" && ! -e "$RECOVERY_REQUIRED" ]]

@@ -208,6 +208,10 @@ deploy_release() {
     return 1
   fi
   fetch_commit "$sha"
+  if ! last_verified_revision >/dev/null; then
+    echo 'qualify the current Wiki release before starting a forward deployment' >&2
+    return 1
+  fi
   build_release "$sha"
   activate_transaction "$sha" "$event" activate_release "$RELEASES_DIR/$sha"
 }

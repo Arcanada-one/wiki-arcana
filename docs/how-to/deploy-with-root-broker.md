@@ -103,9 +103,10 @@ staged releases and loopback health and identity. It takes the same host lock
 as deploy and may select only the recorded revision or a local ancestor of it.
 Missing or unrelated commits, including a newer staged release, are refused.
 When upgrading and the state file is absent, the broker first requires a
-locally healthy current release reporting the exact matching revision to
-establish the starting point. Verify local recovery while qualifying this
-broker. GitHub API availability is irrelevant to this recovery command.
+locally healthy current release reporting the exact matching revision and
+records it before a forward deployment can create a transaction fence.
+If it cannot establish that anchor, deployment stops before the switch.
+Verify local recovery while qualifying this broker. GitHub API availability is irrelevant to this recovery command.
 
 The workflow also performs its post-deploy health probes and preserves its existing
 pre-deploy Vault, Tailscale, time-skew, Docker, memory, load and health checks.

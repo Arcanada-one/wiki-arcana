@@ -4,9 +4,3 @@ self-hosted-runner:
     - arcana-prd-host
     - ci-general
     - docker
-
-paths:
-  .github/workflows/deploy.yml:
-    ignore:
-      # GitHub Actions supports queue: max. actionlint 1.7.8 predates it.
-      - '^unexpected key "queue" for "concurrency" section\.'

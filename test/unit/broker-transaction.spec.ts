@@ -32,6 +32,7 @@ it.each([
   ['rollback', 'write'],
   ['rollback', 'replace'],
   ['rollback-unverified', 'replace'],
+  ['first-deploy-unverified', 'allocate'],
 ])('recovers or fences state after a %s publication %s fault and permits retry', (scenario, fault) => {
   const result = exercise(scenario, fault);
   expect(result.status, result.stderr).toBe(0);
