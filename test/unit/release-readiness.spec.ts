@@ -23,9 +23,9 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
   return spawnSync('bash', ['-c', `
     curl() {
       local header
-      [[ "$*" == *' -H @- '* && "$*" != *"$GH_TOKEN"* ]] || return 89
+      [[ "$*" == *' -H @- '* && "$*" != *fixture-gh-secret* && ! -v GH_TOKEN ]] || return 89
       IFS= read -r header
-      [[ "$header" == "Authorization: Bearer $GH_TOKEN" ]] || return 90
+      [[ "$header" == 'Authorization: Bearer fixture-gh-secret' ]] || return 90
       [[ "$*" == *" --max-time 30 "* ]] || return 90
       case "$*" in
         *"--get https://api.example.invalid/repos/example/wiki/actions/workflows/ci.yml/runs --data-urlencode branch=main --data-urlencode event=push --data-urlencode head_sha=$GITHUB_SHA --data-urlencode per_page=1")
@@ -49,16 +49,21 @@ function checkRelease(runs: Array<typeof ciRun | null>, jobs = passingJobs, apiE
       [[ "$1" == 120 ]] || return 92
       export AFTER_SLEEP=1
     }
-    export -f curl sleep
+    jq() {
+      [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] || return 93
+      command jq "$@"
+    }
+    export -f curl sleep jq
     exec bash "$1"
   `, 'release-readiness-test', script], {
     encoding: 'utf8',
+    input: 'fixture-gh-secret\n',
     timeout: 10_000,
     env: {
       PATH: process.env.PATH,
       GITHUB_REPOSITORY: 'example/wiki',
       GITHUB_API_URL: 'https://api.example.invalid',
-      GH_TOKEN: 'fixture',
+      GH_TOKEN: 'fixture-gh-secret',
       GITHUB_SHA: sha,
       API_EXIT: String(apiExit),
       AFTER_SLEEP: '',

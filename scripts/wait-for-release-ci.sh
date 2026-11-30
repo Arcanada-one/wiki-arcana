@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${GITHUB_API_URL:?}" "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
+: "${GITHUB_API_URL:?}" "${GITHUB_REPOSITORY:?}"
+unset GH_TOKEN
+IFS= read -r github_token
+[[ "$github_token" =~ ^[A-Za-z0-9_.-]+$ ]]
 if [[ ! "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
   echo '::error::A full commit SHA is required to verify release CI' >&2
   exit 1
 fi
 
 api() {
-  printf 'Authorization: Bearer %s\n' "${GH_TOKEN}" |
-    curl --fail --silent --show-error --max-time 30 \
+  printf 'Authorization: Bearer %s\n' "$github_token" |
+    curl --disable --proto '=https' --fail --silent --show-error --max-time 30 \
       -H 'Accept: application/vnd.github+json' \
       -H @- \
       -H 'X-GitHub-Api-Version: 2022-11-28' "$@"

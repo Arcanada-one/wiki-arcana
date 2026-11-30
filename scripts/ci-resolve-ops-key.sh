@@ -2,62 +2,47 @@
 set -euo pipefail
 
 env_file="${WIKI_DEPLOY_ENV_FILE:-/srv/apps/wiki-arcana/.env}"
-fallback="${OPSBOT_API_KEY_FALLBACK:-}"
-# Ops Bot alerting is optional in Phase 1. Until the Vault AppRole deploy-env is
-# bootstrapped (/srv/apps/wiki-arcana/.env with VAULT_ADDR/ROLE_ID/SECRET_ID),
-# degrade gracefully: use the fallback if provided, else emit an empty key so the
-# deploy proceeds without Ops Bot notifications (downstream steps are guarded on a
-# non-empty key). Re-enable full Vault resolution by provisioning the .env file.
+set +a
+unset OPSBOT_API_KEY_FALLBACK
+IFS= read -r fallback || fallback=''
+# The deploy environment is provisioned out of band. Without it, the
+# failure notifier can use its fallback or skip notification.
 if [[ ! -r "$env_file" ]]; then
   printf '%s' "$fallback"
   exit 0
 fi
 
-set -a
-# The deploy environment is provisioned out-of-band from Vault and mode 0640.
+unset VAULT_ROLE_ID VAULT_SECRET_ID VAULT_TOKEN
 # shellcheck source=/dev/null
 . "$env_file"
 set +a
 : "${VAULT_ADDR:?VAULT_ADDR is required}"
-: "${VAULT_ROLE_ID:?VAULT_ROLE_ID is required}"
-: "${VAULT_SECRET_ID:?VAULT_SECRET_ID is required}"
+role="${VAULT_ROLE_ID:?VAULT_ROLE_ID is required}"
+secret="${VAULT_SECRET_ID:?VAULT_SECRET_ID is required}"
+unset VAULT_ROLE_ID VAULT_SECRET_ID VAULT_TOKEN OPSBOT_API_KEY_FALLBACK OPSBOT_API_KEY OPSBOT_KEY
 
-is_network_failure() {
-  [[ "$1" -eq 6 || "$1" -eq 7 || "$1" -eq 28 || "$1" -eq 35 ]]
+fallback_or_fail() {
+  local result="$1" operation="$2"
+  if [[ -n "$fallback" && ( "$result" -eq 6 || "$result" -eq 7 || "$result" -eq 28 || "$result" -eq 35 ) ]]; then
+    printf '%s' "$fallback"
+    exit 0
+  fi
+  echo "Vault $operation failed without an eligible fallback condition" >&2
+  exit 1
 }
 
-vault_request() {
-  local method="$1" url="$2" body="${3:-}" header_value="${4:-}"
-  local args=(--silent --show-error --fail --max-time 5 --request "$method")
-  if [[ -n "$header_value" ]]; then
-    args+=(--config <(printf 'header = "X-Vault-Token: %s"\n' "$header_value"))
-  fi
-  if [[ -n "$body" ]]; then
-    printf '%s' "$body" | curl "${args[@]}" --header 'Content-Type: application/json' --data-binary @- "$url"
-  else
-    curl "${args[@]}" "$url"
-  fi
-}
+login_payload="$(printf '%s\0%s' "$role" "$secret" |
+  jq -Rsc 'split("\u0000") | {role_id:.[0],secret_id:.[1]}')"
+unset role secret
+login_response="$(printf '%s' "$login_payload" |
+  curl --disable --silent --show-error --fail --max-time 5     --header 'Content-Type: application/json' --data-binary @- "$VAULT_ADDR/v1/auth/approle/login")" ||
+  fallback_or_fail "$?" 'AppRole login'
+unset login_payload
+vault_token="$(jq -er '.auth.client_token | strings | select(length > 0 and (test("[\r\n]") | not))' <<<"$login_response")"
+unset login_response
 
-login_payload="$(jq -cn --arg role "$VAULT_ROLE_ID" --arg secret "$VAULT_SECRET_ID" '{role_id:$role,secret_id:$secret}')"
-set +e
-login_response="$(vault_request POST "$VAULT_ADDR/v1/auth/approle/login" "$login_payload")"
-login_rc=$?
-set -e
-if [[ "$login_rc" -ne 0 ]]; then
-  if is_network_failure "$login_rc" && [[ -n "$fallback" ]]; then printf '%s' "$fallback"; exit 0; fi
-  echo 'Vault AppRole login failed without an eligible fallback condition' >&2
-  exit 1
-fi
-vault_token="$(jq -er '.auth.client_token' <<< "$login_response")"
-
-set +e
-secret_response="$(vault_request GET "$VAULT_ADDR/v1/arcanada/data/prod/wiki-arcana/opsbot" '' "$vault_token")"
-secret_rc=$?
-set -e
-if [[ "$secret_rc" -ne 0 ]]; then
-  if is_network_failure "$secret_rc" && [[ -n "$fallback" ]]; then printf '%s' "$fallback"; exit 0; fi
-  echo 'Vault secret read failed without an eligible fallback condition' >&2
-  exit 1
-fi
-jq -er '.data.data.api_key' <<< "$secret_response"
+secret_response="$(printf 'X-Vault-Token: %s\n' "$vault_token" |
+  curl --disable --silent --show-error --fail --max-time 5     --header @- "$VAULT_ADDR/v1/arcanada/data/prod/wiki-arcana/opsbot")" ||
+  fallback_or_fail "$?" 'secret read'
+unset vault_token
+jq -er '.data.data.api_key | strings | select(test("[\r\n]") | not)' <<<"$secret_response"

@@ -18,15 +18,15 @@ older=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 newer=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 export CURRENT_MAIN="$newer" GITHUB_REF=refs/heads/main
 export GITHUB_EVENT_NAME=push GITHUB_API_URL=https://api.example.invalid
-export GITHUB_REPOSITORY=example/repo GH_TOKEN=fixture
+export GITHUB_REPOSITORY=example/repo GH_TOKEN=fixture-gh-secret
 export GITHUB_OUTPUT="$tmpdir/output" CALLS="$tmpdir/broker"
 export BROKEN_API="" BAD_RESPONSE=""
 
 curl() {
   local header
-  [[ "$*" == *' -H @- '* && "$*" != *"$GH_TOKEN"* ]] || return 89
+  [[ "$*" == *' -H @- '* && "$*" != *fixture-gh-secret* && ! -v GH_TOKEN ]] || return 89
   IFS= read -r header
-  [[ "$header" == "Authorization: Bearer $GH_TOKEN" ]] || return 90
+  [[ "$header" == 'Authorization: Bearer fixture-gh-secret' ]] || return 90
   [[ "$*" == *'https://api.example.invalid/repos/example/repo/git/ref/heads/main' ]] || return 1
   [[ -z "$BROKEN_API" ]] || return 22
   if [[ -n "$BAD_RESPONSE" ]]; then
@@ -36,13 +36,18 @@ curl() {
   fi
 }
 sudo() {
+  [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] || return 90
   printf '%s\n' "$*" >>"$CALLS"
 }
 # Model a qualified installation here. The opt-in spec checks real broker digests.
 sha256sum() {
-  [[ "$*" == '--check --strict --status deploy/broker/installed.sha256' ]]
+  [[ ! -v GH_TOKEN && "$*" == '--check --strict --status deploy/broker/installed.sha256' ]]
 }
-export -f curl sha256sum sudo
+jq() {
+  [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] || return 91
+  command jq "$@"
+}
+export -f curl sha256sum sudo jq
 activate() {
   GITHUB_SHA="$1" RELEASE_SHA="$1" bash -c "$activation"
 }

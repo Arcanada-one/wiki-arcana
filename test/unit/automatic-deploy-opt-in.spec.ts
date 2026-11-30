@@ -17,20 +17,26 @@ function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0)
     writeFileSync(output, '');
     const result = spawnSync('bash', ['-c', `
       bash() {
-        [[ "$*" == 'scripts/wait-for-release-ci.sh' ]] || return 90
+        [[ "$*" == 'scripts/wait-for-release-ci.sh' && ! -v GH_TOKEN ]] || return 90
+        [[ "$(cat)" == 'fixture-api-credential' ]] || return 93
         echo 'exact CI queried'
         return "$CI_EXIT"
       }
       curl() {
         [[ "$*" == *" $GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/heads/main" ]] || return 91
-        cat >/dev/null
+        [[ ! -v GH_TOKEN && "$*" != *fixture-api-credential* ]] || return 94
+        [[ "$(cat)" == 'Authorization: Bearer fixture-api-credential' ]] || return 95
         echo 'live main queried' >&2
         if [[ "$TIP_EXIT" != 0 ]]; then
           return "$TIP_EXIT"
         fi
         jq -cn --arg sha "$MAIN_SHA" '{ref:"refs/heads/main",object:{type:"commit",sha:$sha}}'
       }
-      export -f curl
+      jq() {
+        [[ ! -v GH_TOKEN && "$*" != *fixture-api-credential* ]] || return 96
+        command jq "$@"
+      }
+      export -f curl jq
       ${run}
     `], {
       encoding: 'utf8',
@@ -120,16 +126,25 @@ describe('activation broker identity', () => {
     try {
       mkdirSync(join(directory, 'scripts/ci'), { recursive: true });
       mkdirSync(join(directory, 'deploy/broker'), { recursive: true });
-      writeFileSync(join(directory, 'scripts/ci/current-deploy-tip.sh'), '#!/bin/sh\nprintf "true\\n"\n', { mode: 0o700 });
+      writeFileSync(join(directory, 'scripts/ci/current-deploy-tip.sh'),
+        '#!/bin/bash\n[[ ! -v GH_TOKEN && $# == 0 && "$(cat)" == fixture-api-credential ]] || exit 97\nprintf "true\\n"\n',
+        { mode: 0o700 });
       const digest = createHash('sha256').update('reviewed broker').digest('hex');
       writeFileSync(join(directory, 'deploy/broker/wiki-arcana-deploy'), checkout);
       writeFileSync(join(directory, 'installed-broker'), installed);
       writeFileSync(join(directory, 'deploy/broker/installed.sha256'),
         `${digest}  deploy/broker/wiki-arcana-deploy\n${digest}  installed-broker\n`);
       const result = spawnSync('bash', ['-c', `
-        sudo() { printf 'broker called: %s\\n' "$*"; }
+        sha256sum() {
+          [[ ! -v GH_TOKEN && "$*" != *fixture-api-credential* ]] || return 97
+          command sha256sum "$@"
+        }
+        sudo() {
+          [[ ! -v GH_TOKEN && "$*" != *fixture-api-credential* ]] || return 98
+          printf 'broker called: %s\\n' "$*"
+        }
         ${script}
-      `], { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha } });
+      `], { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha, GH_TOKEN: 'fixture-api-credential' } });
       if (authorized) {
         expect(result.status, result.stderr).toBe(0);
         expect(result.stdout).toContain(`broker called: -n /usr/local/sbin/wiki-arcana-deploy deploy ${eventSha}`);
@@ -150,21 +165,31 @@ describe('fatal deploy evidence', () => {
     const script = step.replace(/^ {10}/gm, '');
     const runUrl = 'https://github-fixture.invalid/fixture/wiki/actions/runs/123';
     const result = spawnSync('bash', ['-c', `
+      clean_boundary() {
+        [[ ! -v OPSBOT_API_KEY_FALLBACK && ! -v OPSBOT_KEY && "$*" != *fixture-ops-credential* ]]
+      }
+      bash() {
+        clean_boundary "$@" || return 89
+        [[ "$*" == 'scripts/ci-resolve-ops-key.sh' && "$(cat)" == fixture-ops-credential ]] || return 90
+        printf '%s' fixture-ops-credential
+      }
+      jq() {
+        clean_boundary "$@" || return 90
+        command jq "$@"
+      }
       curl() {
-        for arg; do
-          [[ "$arg" != *"$OPSBOT_KEY"* ]] || return 90
-        done
+        clean_boundary "$@" || return 90
         [[ " $* " == *' -H @- '* ]] || return 91
         [[ " $* " == *' -X POST https://ops.arcanada.ai/events '* ]] || return 92
         [[ " $* " == *' -H Content-Type: application/json '* ]] || return 93
         [[ " $* " == *' --data-binary @/dev/fd/3 '* ]] || return 94
-        [[ "$(cat)" == "Authorization: Bearer $OPSBOT_KEY" ]] || return 95
+        [[ "$(cat)" == 'Authorization: Bearer fixture-ops-credential' ]] || return 95
         cat /dev/fd/3
       }
       ${script}
     `], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH, RUN_URL: runUrl, OPSBOT_KEY: 'fixture-ops-credential' },
+      env: { PATH: process.env.PATH, RUN_URL: runUrl, OPSBOT_API_KEY_FALLBACK: 'fixture-ops-credential' },
     });
     expect(result.status).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({

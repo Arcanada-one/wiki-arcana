@@ -44,8 +44,11 @@ jobs:
             echo "::notice::Automatic Wiki deployment is disabled"
             exit 0
           fi
-          bash scripts/wait-for-release-ci.sh
-          current="$(scripts/ci/current-deploy-tip.sh)"
+          github_token="${GH_TOKEN:?}"
+          unset GH_TOKEN
+          bash scripts/wait-for-release-ci.sh <<<"$github_token"
+          current="$(scripts/ci/current-deploy-tip.sh <<<"$github_token")"
+          unset github_token
           if [ "${current}" = false ]; then
             echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} before authorization"
             exit 0
@@ -101,15 +104,6 @@ jobs:
         env:
           BROKER_PREFLIGHT_BIN: /usr/local/sbin/wiki-arcana-deploy
         run: scripts/ci/runner-broker-preflight.sh
-      - name: Resolve Ops Bot key from Vault with network-only fallback
-        id: ops-key
-        env:
-          OPSBOT_API_KEY_FALLBACK: ${{ secrets.OPSBOT_API_KEY }}
-        run: |
-          set -euo pipefail
-          key="$(scripts/ci-resolve-ops-key.sh)"
-          echo "::add-mask::$key"
-          echo "OPSBOT_KEY=$key" >> "$GITHUB_ENV"
       - name: Pre-deploy host checks
         uses: Arcanada-one/datarim/.github/actions/preflight-check@2ef3dc606919c1b82c5fb440b49519f7f2a1e293  # v4.12.9
         with:
@@ -129,7 +123,6 @@ jobs:
           # 'true' once /srv/apps/wiki-arcana/.env (VAULT_ROLE_ID/SECRET_ID) exists.
           ops-bot-emit: 'false'
           ops-bot-url: https://ops.arcanada.ai/events
-          ops-bot-key: ${{ env.OPSBOT_KEY }}
           severity-overrides: ${{ vars.PREFLIGHT_ARCANA_PROD_OVERRIDES_JSON }}
       - name: Deploy immutable commit to local production host
         id: activation
@@ -137,7 +130,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          current="$(scripts/ci/current-deploy-tip.sh)"
+          github_token="${GH_TOKEN:-}"
+          unset GH_TOKEN
+          current="$(scripts/ci/current-deploy-tip.sh <<<"$github_token")"
+          unset github_token
           if [ "${current}" = false ]; then
             echo 'superseded=true' >>"${GITHUB_OUTPUT}"
             echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} before deploy"
@@ -174,13 +170,20 @@ jobs:
           fi
           echo "wiki-arcana running revision: $GITHUB_SHA"
       - name: Emit deduplicated fatal evidence
-        if: failure() && env.OPSBOT_KEY != ''
+        if: failure()
         env:
+          OPSBOT_API_KEY_FALLBACK: ${{ secrets.OPSBOT_API_KEY }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          fallback="${OPSBOT_API_KEY_FALLBACK:-}"
+          unset OPSBOT_API_KEY_FALLBACK
+          key="$(printf '%s\n' "$fallback" | bash scripts/ci-resolve-ops-key.sh)"
+          unset fallback
+          if [[ -z "$key" ]]; then exit 0; fi
+          [[ "$key" != *$'\n'* && "$key" != *$'\r'* ]]
           payload="$(jq -cn --arg run "$RUN_URL" '{category:"fatal",agent:"wiki-arcana",title:"Wiki Arcana deploy failed",body:("Run: " + $run),dedup_key:"wiki-arcana-deploy-failed"}')"
-          printf 'Authorization: Bearer %s\n' "$OPSBOT_KEY" |
-            curl -fsS --max-time 10 -X POST https://ops.arcanada.ai/events \
+          printf 'Authorization: Bearer %s\n' "$key" |
+            curl --disable -fsS --max-time 10 -X POST https://ops.arcanada.ai/events \
               -H @- -H 'Content-Type: application/json' --data-binary @/dev/fd/3 \
               3< <(printf '%s' "$payload")

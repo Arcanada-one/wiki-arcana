@@ -10,10 +10,13 @@ case "${GITHUB_EVENT_NAME:-}" in
 esac
 
 [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]
-: "${GITHUB_API_URL:?}" "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?}"
+: "${GITHUB_API_URL:?}" "${GITHUB_REPOSITORY:?}"
+unset GH_TOKEN
+IFS= read -r github_token
+[[ "$github_token" =~ ^[A-Za-z0-9_.-]+$ ]]
 
-printf 'Authorization: Bearer %s\n' "${GH_TOKEN}" |
-  curl --fail --silent --show-error --max-time 10 \
+printf 'Authorization: Bearer %s\n' "$github_token" |
+  curl --disable --proto '=https' --fail --silent --show-error --max-time 10 \
     -H 'Accept: application/vnd.github+json' \
     -H @- \
     -H 'Cache-Control: no-cache' \
