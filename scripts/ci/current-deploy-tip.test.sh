@@ -15,7 +15,7 @@ export GITHUB_EVENT_NAME=push GITHUB_API_URL=https://api.example.invalid
 export GITHUB_REPOSITORY=example/repo GH_TOKEN=fixture-gh-secret
 export github_token=inherited-placeholder
 export GITHUB_OUTPUT="$tmpdir/output" CALLS="$tmpdir/broker"
-export BROKEN_API="" BAD_RESPONSE="" API_STATUS=200 BROKER_STATUS=0
+export BROKEN_API="" BAD_RESPONSE="" RAW_RESPONSE="" API_STATUS=200 BROKER_STATUS=0
 
 curl() {
   local header
@@ -28,7 +28,12 @@ curl() {
   if [[ -n "$BAD_RESPONSE" ]]; then
     printf '{"ref":"refs/heads/main","object":{"type":"commit"}}\n'
   else
-    printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"}}\n' "$CURRENT_MAIN"
+    local note=fixture
+    case "$RAW_RESPONSE" in
+      nul) printf '\000' ;;
+      invalid-utf8) note=$'\377' ;;
+    esac
+    printf '{"ref":"refs/heads/main","object":{"type":"commit","sha":"%s"},"note":"%s"}\n' "$CURRENT_MAIN" "$note"
   fi
   printf '\n%s' "$API_STATUS"
 }
@@ -45,9 +50,17 @@ jq() {
   [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] || return 91
   command jq "$@"
 }
-export -f curl sha256sum sudo jq
+iconv() {
+  [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] &&
+    ! printenv github_token >/dev/null || return 92
+  command iconv "$@"
+}
+export -f curl sha256sum sudo jq iconv
 activate() {
   GITHUB_SHA="$1" RELEASE_SHA="$1" bash -c "$activation" <<<fixture-gh-secret
+}
+authorize() {
+  GITHUB_SHA="$newer" WIKI_AUTO_DEPLOY_ENABLED=true bash scripts/ci/wiki-release-readiness.sh <<<fixture-gh-secret
 }
 
 activate "$newer"
@@ -66,6 +79,22 @@ if BROKEN_API=1 activate "$newer" 2>/dev/null ||
   echo 'a failed or malformed tip lookup allowed deployment' >&2
   exit 1
 fi
+[[ "$(wc -l <"$CALLS")" -eq 1 ]]
+
+# Readiness and activation both consult the same tip helper.
+GITHUB_EVENT_NAME=workflow_dispatch authorize
+grep -qxF authorized=true "$GITHUB_OUTPUT"
+: >"$GITHUB_OUTPUT"
+for event in push workflow_dispatch; do
+  for raw in nul invalid-utf8; do
+    if GITHUB_EVENT_NAME="$event" RAW_RESPONSE="$raw" authorize 2>/dev/null ||
+      GITHUB_EVENT_NAME="$event" RAW_RESPONSE="$raw" activate "$newer" 2>/dev/null; then
+      printf 'a %s response allowed %s deployment\n' "$raw" "$event" >&2
+      exit 1
+    fi
+  done
+done
+[[ ! -s "$GITHUB_OUTPUT" ]]
 [[ "$(wc -l <"$CALLS")" -eq 1 ]]
 
 # Manual deployment requires the current commit. Older releases use broker rollback.

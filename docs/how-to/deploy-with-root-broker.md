@@ -58,8 +58,11 @@ sudo -n /usr/local/sbin/wiki-arcana-deploy status
 ```
 
 Before enabling automatic deployment, Root installs or reinstalls the
-reviewed identity-checking broker from the exact merged main checkout. Run these commands in a dedicated root shell at the checkout
-root. The checksum manifest pins the reviewed source and installed bytes.
+reviewed identity-checking broker from the exact merged main checkout. The
+checksum manifest pins the reviewed source and installed bytes.
+The readiness and deployment runners need `iconv` and `jq` to validate the
+UTF-8 GitHub response before authorizing a revision.
+Run these commands in a dedicated root shell at the checkout root.
 
 ```bash
 set -euo pipefail
