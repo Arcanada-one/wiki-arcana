@@ -10,8 +10,7 @@ it('acquires the non-cancelling shared queue only in the deploy job', () => {
   expect(workflow.match(/^\s*concurrency:/gm)).toHaveLength(1);
   const deploy = workflow.slice(workflow.indexOf('\n  deploy:\n'));
   expect(deploy).toContain('    needs: [verify-release]');
-  expect(deploy).not.toContain('queue:');
-  expect(deploy).toContain('    concurrency:\n      group: deploy-wiki-arcana\n      cancel-in-progress: false');
+  expect(deploy).toContain('    concurrency:\n      group: deploy-wiki-arcana\n      queue: max\n      cancel-in-progress: false');
 });
 
 it('lets ready push B and current manual C proceed while pending push A becomes stale', () => {

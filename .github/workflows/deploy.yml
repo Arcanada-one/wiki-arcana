@@ -72,6 +72,7 @@ jobs:
     environment: production
     concurrency:
       group: deploy-wiki-arcana
+      queue: max
       cancel-in-progress: false
     runs-on:
       group: arcana-prd-host
