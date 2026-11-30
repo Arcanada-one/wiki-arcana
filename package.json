@@ -7,7 +7,7 @@
   "license": "MIT",
   "packageManager": "pnpm@10.30.3",
   "scripts": {
-    "build": "nest build",
+    "build": "nest build && node scripts/write-build-revision.mjs",
     "lint": "eslint src test scripts prisma.config.ts prisma.migrate.config.ts vitest.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
