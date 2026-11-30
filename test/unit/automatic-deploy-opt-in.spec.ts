@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -104,6 +105,42 @@ describe('automatic deployment opt-in', () => {
     );
     expect(workflow).toContain("github.event_name == 'workflow_dispatch' && needs.release-readiness.result == 'skipped'");
     expect(workflow).toContain('needs: [verify-release]');
+  });
+});
+
+describe('activation broker identity', () => {
+  it.each([
+    { installed: 'older broker', checkout: 'reviewed broker', authorized: false },
+    { installed: 'reviewed broker', checkout: 'older broker', authorized: false },
+    { installed: 'reviewed broker', checkout: 'reviewed broker', authorized: true },
+  ])('checks installed and checkout bytes before sudo: %j', ({ installed, checkout, authorized }) => {
+    const activation = workflow.match(/^ {8}id: activation\n[\s\S]*?^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1] ?? '';
+    const script = activation.replace(/^ {10}/gm, '');
+    const directory = mkdtempSync(join(tmpdir(), 'wiki-activation-broker-'));
+    try {
+      mkdirSync(join(directory, 'scripts/ci'), { recursive: true });
+      mkdirSync(join(directory, 'deploy/broker'), { recursive: true });
+      writeFileSync(join(directory, 'scripts/ci/current-deploy-tip.sh'), '#!/bin/sh\nprintf "true\\n"\n', { mode: 0o700 });
+      const digest = createHash('sha256').update('reviewed broker').digest('hex');
+      writeFileSync(join(directory, 'deploy/broker/wiki-arcana-deploy'), checkout);
+      writeFileSync(join(directory, 'installed-broker'), installed);
+      writeFileSync(join(directory, 'deploy/broker/installed.sha256'),
+        `${digest}  deploy/broker/wiki-arcana-deploy\n${digest}  installed-broker\n`);
+      const result = spawnSync('bash', ['-c', `
+        sudo() { printf 'broker called: %s\\n' "$*"; }
+        ${script}
+      `], { cwd: directory, encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha } });
+      if (authorized) {
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain(`broker called: -n /usr/local/sbin/wiki-arcana-deploy deploy ${eventSha}`);
+      } else {
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain('Wiki deploy broker identity mismatch');
+        expect(result.stdout).not.toContain('broker called');
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

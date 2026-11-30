@@ -2,16 +2,19 @@
 
 A push to `main` starts CI and the Deploy workflow. Automatic deployment is
 disabled when the repository variable `WIKI_AUTO_DEPLOY_ENABLED` is unset.
-After Root has verified a production backup restore and the applied schema v0,
-Root can set the variable to `true`. With that opt-in, Deploy waits for a
+Keep it unset or `false` until Root has installed or reinstalled the exact
+reviewed broker from merged main and verified the installed checksum and
+scoped sudo grant, a production backup restore, and the applied schema v0.
+Root can then set the variable to `true`. With that opt-in, Deploy waits for a
 successful `ci.yml` main-push run with the exact commit SHA, including the
 signed release candidate and the storage migration rehearsal in the same CI
 attempt. A failed or cancelled CI run, mismatched evidence, or an expired wait
 blocks automatic deployment. Production deploy workflows share a queue and
 run one at a time. GitHub queues up to 100 pending runs in the group. A
 self-hosted CI runner checks the current `main` tip after CI passes and before
-authorizing production verification. The production job checks the tip again
-just before calling the broker. A superseded push succeeds with a notice and
+authorizing production verification. Before calling the broker, the production
+job checks the tip again and verifies the reviewed SHA-256 of both the checkout
+and installed broker. A superseded push succeeds with a notice and
 skips the remaining deployment work. An unavailable or invalid tip fails the
 guard at either check.
 Manual `workflow_dispatch` remains available for recovery and starts with
@@ -47,11 +50,39 @@ sudo -n /usr/local/sbin/wiki-arcana-deploy rollback <40-hex-sha>
 sudo -n /usr/local/sbin/wiki-arcana-deploy status
 ```
 
-Root installs the broker once after reviewing and merging the change by running
-`deploy/broker/install.sh` from the repository checkout. The installer is
-idempotent and validates the sudoers policy with `visudo`. It prepares the
-dedicated build account and release directories; it does not change the systemd
-unit. The broker never reads or prints `/etc/wiki-arcana/environment`.
+Before enabling automatic deployment, Root installs or reinstalls the
+reviewed identity-checking broker introduced by #84 from the exact merged
+main checkout. Run these commands in a dedicated root shell at the checkout
+root. The checksum manifest pins the reviewed source and installed bytes.
+
+```bash
+set -euo pipefail
+test "$(id -u)" -eq 0
+command -v jq >/dev/null
+head -n 1 deploy/broker/installed.sha256 | sha256sum --check --strict -
+bash deploy/broker/install.sh
+test -f /usr/local/sbin/wiki-arcana-deploy
+test ! -L /usr/local/sbin/wiki-arcana-deploy
+test "$(stat -c '%U:%G:%a' /usr/local/sbin/wiki-arcana-deploy)" = root:root:755
+sha256sum --check --strict deploy/broker/installed.sha256
+visudo -cf /etc/sudoers.d/wiki-arcana-deploy
+sha256sum /usr/local/sbin/wiki-arcana-deploy /etc/sudoers.d/wiki-arcana-deploy
+source deploy/broker/access-probes.sh
+broker=/usr/local/sbin/wiki-arcana-deploy
+fixture_sha=0000000000000000000000000000000000000000
+probe_sudo_access ci-runner-deploy "$broker" deploy "$fixture_sha"
+probe_sudo_access ci-runner-deploy "$broker" rollback "$fixture_sha"
+probe_sudo_access ci-runner-deploy "$broker" health
+probe_sudo_access ci-runner-deploy "$broker" status
+restart_access=0
+probe_sudo_access ci-runner-deploy /usr/bin/systemctl restart wiki-arcana.service || restart_access=$?
+test "$restart_access" -eq 1
+```
+
+The probes inspect allowed commands without invoking them. Keep the opt-in
+disabled if installation, SHA-256 readback, or scoped sudo verification
+fails. The installer prepares the dedicated build account and release
+directories. The existing systemd unit and environment file stay in place.
 
 For an incident, inspect the active release with `status`, check the service
 with `health`, and roll back to a known release SHA with `rollback <sha>`. The

@@ -38,7 +38,11 @@ curl() {
 sudo() {
   printf '%s\n' "$*" >>"$CALLS"
 }
-export -f curl sudo
+# Model a qualified installation here. The opt-in spec checks real broker digests.
+sha256sum() {
+  [[ "$*" == '--check --strict --status deploy/broker/installed.sha256' ]]
+}
+export -f curl sha256sum sudo
 activate() {
   GITHUB_SHA="$1" RELEASE_SHA="$1" bash -c "$activation"
 }

@@ -143,6 +143,10 @@ jobs:
             echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} before deploy"
             exit 0
           fi
+          if ! sha256sum --check --strict --status deploy/broker/installed.sha256; then
+            echo '::error::Wiki deploy broker identity mismatch. Root must install and verify the reviewed broker from merged main.' >&2
+            exit 1
+          fi
           sudo -n /usr/local/sbin/wiki-arcana-deploy deploy "${GITHUB_SHA}"
       - name: Post-deploy health
         if: steps.activation.outputs.superseded != 'true'
