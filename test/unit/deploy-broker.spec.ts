@@ -21,7 +21,13 @@ const legacyVersion = JSON.stringify({ service: 'wiki-arcana', version: '0.1.0' 
 
 function activate(
   candidateVersion: string,
-  { candidateHealth = '{"status":"ok"}', previousVersion = wikiVersion(previousSha), legacy = false } = {},
+  {
+    candidateHealth = '{"status":"ok"}',
+    previousVersion = wikiVersion(previousSha),
+    legacy = false,
+    legacyTarget = false,
+    rollback = false,
+  } = {},
 ) {
   const sandbox = mkdtempSync(resolve(tmpdir(), 'wiki-arcana-broker-'));
   try {
@@ -31,12 +37,17 @@ function activate(
     mkdirSync(previous, { recursive: true });
     mkdirSync(candidate, { recursive: true });
     if (!legacy) writeFileSync(resolve(previous, 'build-revision.txt'), previousSha);
-    writeFileSync(resolve(candidate, 'build-revision.txt'), candidateSha);
+    if (!legacyTarget) writeFileSync(resolve(candidate, 'build-revision.txt'), candidateSha);
     const current = resolve(deployRoot, 'current');
     symlinkSync(previous, current);
 
     const script = [
       'source "$1"',
+      'id() { echo 0; }',
+      'stat() { echo root:wiki-arcana; }',
+      'with_deploy_lock() { "$@"; }',
+      'fetch_commit() { :; }',
+      'build_release() { :; }',
       'systemctl() { printf "restart:%s\\n" "$(basename -- "$(readlink -f "$CURRENT_LINK")")"; }',
       'sleep() { :; }',
       'curl() {',
@@ -54,7 +65,7 @@ function activate(
       '    *) return 2 ;;',
       '  esac',
       '}',
-      'activate_release "$RELEASES_DIR/$CANDIDATE_SHA"',
+      'main "$BROKER_VERB" "$CANDIDATE_SHA"',
     ].join('\n');
 
     const result = runBrokerShell(script, {
@@ -63,6 +74,7 @@ function activate(
       CANDIDATE_HEALTH: candidateHealth,
       CANDIDATE_VERSION: candidateVersion,
       PREVIOUS_VERSION: previousVersion,
+      BROKER_VERB: rollback ? 'rollback' : 'deploy',
     });
     return { ...result, active: readlinkSync(current), previous, candidate };
   } finally {
@@ -138,6 +150,27 @@ describe('wiki-arcana deployment broker', () => {
     expect(result.status).toBe(1);
     expect(result.active).toBe(result.previous);
     expect(result.stderr).toContain(`legacy release ${previousSha} reports no revision`);
+  });
+
+  it('supports explicit rollback to an existing legacy release', () => {
+    const result = activate(legacyVersion, { rollback: true, legacyTarget: true });
+    expect(result.status).toBe(0);
+    expect(result.active).toBe(result.candidate);
+    expect(result.stderr).toContain(`legacy release ${candidateSha} reports no revision`);
+  });
+
+  it('rejects a modern rollback target with missing revision', () => {
+    const result = activate(legacyVersion, { rollback: true });
+    expect(result.status).toBe(1);
+    expect(result.active).toBe(result.previous);
+    expect(result.stderr).toContain(`verified wiki-arcana revision ${previousSha}`);
+  });
+
+  it('requires revision even if a new deployment is missing both revision files', () => {
+    const result = activate(legacyVersion, { legacyTarget: true });
+    expect(result.status).toBe(1);
+    expect(result.active).toBe(result.previous);
+    expect(result.stderr).not.toContain('reports no revision');
   });
 
   it.each([

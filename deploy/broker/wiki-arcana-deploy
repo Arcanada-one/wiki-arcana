@@ -50,9 +50,15 @@ validate_arguments() {
 }
 
 health_check() {
-  local expected_sha="$1"
-  local allow_legacy="${2:-false}"
+  local target="$1"
+  local expected_sha="${target##*/}"
+  local allow_legacy=false
   local attempt identity
+  # Existing releases predating revision support have neither revision file.
+  if [[ "${2:-}" == allow-legacy && ! -e "$target/build-revision.txt" &&
+    ! -e "$target/dist/src/health/build-revision.txt" ]]; then
+    allow_legacy=true
+  fi
   for attempt in {1..10}; do
     if curl --fail --silent --show-error --connect-timeout 1 --max-time 2 http://127.0.0.1:4110/health |
       jq -es 'select(length == 1) | .[0] | objects | .status == "ok"' >/dev/null &&
@@ -82,16 +88,11 @@ health_check() {
 check_existing_release() {
   local target="$1"
   local sha="${target##*/}"
-  local allow_legacy=false
   if ! valid_sha "$sha" || [[ "$target" != "$RELEASES_DIR/$sha" || ! -d "$target" ]]; then
     echo 'current release is not a commit-named broker release' >&2
     return 1
   fi
-  # Releases predating revision support have neither the source marker nor the built revision file.
-  if [[ ! -e "$target/build-revision.txt" && ! -e "$target/dist/src/health/build-revision.txt" ]]; then
-    allow_legacy=true
-  fi
-  health_check "$sha" "$allow_legacy"
+  health_check "$target" allow-legacy
 }
 
 atomic_current_link() {
@@ -108,7 +109,7 @@ restart_service() {
 
 activate_release() {
   local target="$1"
-  local expected_sha="${target##*/}"
+  local legacy_policy="${2:-}"
   local previous=''
   command -v jq >/dev/null || { echo 'jq is required for release identity verification' >&2; return 1; }
   if [[ -L "$CURRENT_LINK" ]]; then
@@ -116,7 +117,7 @@ activate_release() {
   fi
 
   atomic_current_link "$target" || return 1
-  if restart_service && health_check "$expected_sha"; then
+  if restart_service && health_check "$target" "$legacy_policy"; then
     return 0
   fi
 
@@ -212,7 +213,7 @@ rollback_release() {
     echo 'requested release ownership is invalid' >&2
     return 1
   }
-  activate_release "$target"
+  activate_release "$target" allow-legacy
 }
 
 with_deploy_lock() {
