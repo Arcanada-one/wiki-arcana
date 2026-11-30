@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 
 const root = new URL('../', import.meta.url);
 const archivedRevision = readFileSync(new URL('build-revision.txt', root), 'utf8').trim();
