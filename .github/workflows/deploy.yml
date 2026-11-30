@@ -45,6 +45,11 @@ jobs:
             exit 0
           fi
           bash scripts/wait-for-release-ci.sh
+          current="$(scripts/ci/current-deploy-tip.sh)"
+          if [ "${current}" = false ]; then
+            echo "::notice::Skipping superseded automatic release ${GITHUB_SHA} before authorization"
+            exit 0
+          fi
           echo 'authorized=true' >>"$GITHUB_OUTPUT"
 
   verify-release:
@@ -171,5 +176,7 @@ jobs:
         run: |
           set -euo pipefail
           payload="$(jq -cn --arg run "$RUN_URL" '{category:"fatal",agent:"wiki-arcana",title:"Wiki Arcana deploy failed",body:("Run: " + $run),dedup_key:"wiki-arcana-deploy-failed"}')"
-          printf '%s' "$payload" | curl -fsS --max-time 10 -X POST https://ops.arcanada.ai/events \
-            -H "Authorization: Bearer $OPSBOT_KEY" -H 'Content-Type: application/json' --data-binary @-
+          printf 'Authorization: Bearer %s\n' "$OPSBOT_KEY" |
+            curl -fsS --max-time 10 -X POST https://ops.arcanada.ai/events \
+              -H @- -H 'Content-Type: application/json' --data-binary @/dev/fd/3 \
+              3< <(printf '%s' "$payload")

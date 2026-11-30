@@ -7,8 +7,9 @@ import { describe, expect, it } from 'vitest';
 const workflow = readFileSync(resolve(import.meta.dirname, '../../.github/workflows/deploy.yml'), 'utf8');
 const readyStep = workflow.match(/^ {8}id: ready\n[\s\S]*?^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1] ?? '';
 const run = readyStep.replace(/^ {10}/gm, '');
+const eventSha = 'a'.repeat(40);
 
-function checkOptIn(value?: string, ciExit = 0) {
+function checkOptIn(value?: string, ciExit = 0, mainSha = eventSha, tipExit = 0) {
   const directory = mkdtempSync(join(tmpdir(), 'wiki-auto-opt-in-'));
   const output = join(directory, 'output');
   try {
@@ -19,6 +20,16 @@ function checkOptIn(value?: string, ciExit = 0) {
         echo 'exact CI queried'
         return "$CI_EXIT"
       }
+      curl() {
+        [[ "$*" == *" $GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/ref/heads/main" ]] || return 91
+        cat >/dev/null
+        echo 'live main queried' >&2
+        if [[ "$TIP_EXIT" != 0 ]]; then
+          return "$TIP_EXIT"
+        fi
+        jq -cn --arg sha "$MAIN_SHA" '{ref:"refs/heads/main",object:{type:"commit",sha:$sha}}'
+      }
+      export -f curl
       ${run}
     `], {
       encoding: 'utf8',
@@ -26,6 +37,14 @@ function checkOptIn(value?: string, ciExit = 0) {
         PATH: process.env.PATH,
         GITHUB_OUTPUT: output,
         CI_EXIT: String(ciExit),
+        TIP_EXIT: String(tipExit),
+        MAIN_SHA: mainSha,
+        GITHUB_SHA: eventSha,
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_API_URL: 'https://github-fixture.invalid',
+        GITHUB_REPOSITORY: 'fixture/wiki',
+        GH_TOKEN: 'fixture-api-credential',
         ...(value === undefined ? {} : { WIKI_AUTO_DEPLOY_ENABLED: value }),
       },
     });
@@ -41,6 +60,7 @@ describe('automatic deployment opt-in', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('Automatic Wiki deployment is disabled');
     expect(result.stdout).not.toContain('exact CI queried');
+    expect(result.stderr).not.toContain('live main queried');
     expect(authorization).toBe('');
   });
 
@@ -48,12 +68,31 @@ describe('automatic deployment opt-in', () => {
     const { result, authorization } = checkOptIn('true');
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('exact CI queried');
+    expect(result.stderr).toContain('live main queried');
     expect(authorization).toBe('authorized=true\n');
   });
 
   it('does not authorize a failed exact CI lookup', () => {
     const { result, authorization } = checkOptIn('true', 1);
     expect(result.status).toBe(1);
+    expect(result.stderr).not.toContain('live main queried');
+    expect(authorization).toBe('');
+  });
+
+  it('does not authorize a superseded push even when its exact CI passed', () => {
+    const { result, authorization } = checkOptIn('true', 0, 'b'.repeat(40));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('exact CI queried');
+    expect(result.stdout).toContain('before authorization');
+    expect(result.stderr).toContain('live main queried');
+    expect(authorization).toBe('');
+  });
+
+  it('fails closed when the main tip cannot be read after successful exact CI', () => {
+    const { result, authorization } = checkOptIn('true', 0, eventSha, 22);
+    expect(result.status).toBeGreaterThan(0);
+    expect(result.stdout).toContain('exact CI queried');
+    expect(result.stderr).toContain('live main queried');
     expect(authorization).toBe('');
   });
 
@@ -65,5 +104,38 @@ describe('automatic deployment opt-in', () => {
     );
     expect(workflow).toContain("github.event_name == 'workflow_dispatch' && needs.release-readiness.result == 'skipped'");
     expect(workflow).toContain('needs: [verify-release]');
+  });
+});
+
+describe('fatal deploy evidence', () => {
+  it('sends the Ops Bot header via stdin and preserves the JSON request body', () => {
+    const step = workflow.match(/^ {6}- name: Emit deduplicated fatal evidence\n[\s\S]*?^ {8}run: \|\n((?: {10}[^\n]*\n)+)/m)?.[1] ?? '';
+    const script = step.replace(/^ {10}/gm, '');
+    const runUrl = 'https://github-fixture.invalid/fixture/wiki/actions/runs/123';
+    const result = spawnSync('bash', ['-c', `
+      curl() {
+        for arg; do
+          [[ "$arg" != *"$OPSBOT_KEY"* ]] || return 90
+        done
+        [[ " $* " == *' -H @- '* ]] || return 91
+        [[ " $* " == *' -X POST https://ops.arcanada.ai/events '* ]] || return 92
+        [[ " $* " == *' -H Content-Type: application/json '* ]] || return 93
+        [[ " $* " == *' --data-binary @/dev/fd/3 '* ]] || return 94
+        [[ "$(cat)" == "Authorization: Bearer $OPSBOT_KEY" ]] || return 95
+        cat /dev/fd/3
+      }
+      ${script}
+    `], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, RUN_URL: runUrl, OPSBOT_KEY: 'fixture-ops-credential' },
+    });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      category: 'fatal',
+      agent: 'wiki-arcana',
+      title: 'Wiki Arcana deploy failed',
+      body: `Run: ${runUrl}`,
+      dedup_key: 'wiki-arcana-deploy-failed',
+    });
   });
 });

@@ -9,9 +9,11 @@ signed release candidate and the storage migration rehearsal in the same CI
 attempt. A failed or cancelled CI run, mismatched evidence, or an expired wait
 blocks automatic deployment. Production deploy workflows share a queue and
 run one at a time. GitHub queues up to 100 pending runs in the group. A
-self-hosted CI runner waits for readiness. Just before calling the broker,
-the production job reads the current `main` tip. A superseded push succeeds
-with a notice and skips deployment and its revision probe.
+self-hosted CI runner checks the current `main` tip after CI passes and before
+authorizing production verification. The production job checks the tip again
+just before calling the broker. A superseded push succeeds with a notice and
+skips the remaining deployment work. An unavailable or invalid tip fails the
+guard at either check.
 Manual `workflow_dispatch` remains available for recovery and starts with
 the existing release verification.
 
