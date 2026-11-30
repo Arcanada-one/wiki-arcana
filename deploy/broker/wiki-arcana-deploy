@@ -175,15 +175,14 @@ ensure_checkout() {
   }
 }
 
-run_bounded() {
-  local seconds="$1" monitor_pid='' interrupted=0 result
-  shift
+run_supervisor() {
+  local monitor_pid='' interrupted=0 result
   # A trapped signal interrupts Bash's wait. Forward it to the monitor and
   # keep waiting so the command group is gone before releasing the lock.
   trap 'interrupted=143; if [[ -n "$monitor_pid" ]]; then kill -TERM "$monitor_pid" 2>/dev/null || true; fi' TERM
   trap 'interrupted=130; if [[ -n "$monitor_pid" ]]; then kill -TERM "$monitor_pid" 2>/dev/null || true; fi' INT
   trap 'interrupted=129; if [[ -n "$monitor_pid" ]]; then kill -TERM "$monitor_pid" 2>/dev/null || true; fi' HUP
-  python3 -IBS "$COMMAND_MONITOR" "$seconds" "$@" {lock_fd}<&- &
+  python3 -IBS "$COMMAND_MONITOR" "$@" &
   monitor_pid=$!
   if (( interrupted != 0 )); then kill -TERM "$monitor_pid" 2>/dev/null || true; fi
   while true; do
@@ -195,6 +194,10 @@ run_bounded() {
   trap - TERM INT HUP
   if (( interrupted != 0 )); then return "$interrupted"; fi
   return "$result"
+}
+
+run_bounded() {
+  run_supervisor "$@"
 }
 
 fetch_commit() {
@@ -282,8 +285,21 @@ rollback_release() {
 }
 
 with_deploy_lock() {
-  local lock_fd result
   install -d -o root -g root -m 0755 "$LOCK_DIR" || return 1
+  if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    # The guardian owns the lock independently of the transaction shell.
+    # Remove fixture overrides before sourcing this file in that shell.
+    unset WIKI_ARCANA_BROKER_TEST_ROOT WIKI_ARCANA_BROKER_TEST_DEADLINE
+    run_supervisor --lock "$LOCK_DIR" "$BASHPID" /bin/bash -c '
+      source "$1"
+      shift
+      "$@"
+    ' wiki-broker-transaction "${BASH_SOURCE[0]}" "$@"
+    return $?
+  fi
+
+  # In-process fixtures override broker operations after sourcing the file.
+  local lock_fd result
   # A stable directory inode avoids unlinking a lock file that another process opened.
   exec {lock_fd}<"$LOCK_DIR" || return 1
   if ! flock -n "$lock_fd"; then

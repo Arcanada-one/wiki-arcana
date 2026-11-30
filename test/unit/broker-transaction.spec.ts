@@ -4,6 +4,20 @@ import { expect, it } from 'vitest';
 
 const root = resolve(import.meta.dirname, '../..');
 
+it.each(['controller-kill', 'launcher-kill', 'separate-session', 'uncertain-cutover'])(
+  'holds the deploy lock through cleanup after %s',
+  (scenario) => {
+    const result = spawnSync('python3', ['-B', 'test/unit/fixtures/wiki-broker-lock.py', scenario], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH },
+      timeout: 25_000,
+    });
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    expect(result.stdout).toContain(`${scenario}: no writer survived lock release; release state verified`);
+  },
+);
+
 it.each([
   'none',
   'build-root',

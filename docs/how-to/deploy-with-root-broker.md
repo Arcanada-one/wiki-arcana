@@ -66,11 +66,16 @@ GitHub authorization
 and loopback service checks require a complete HTTP 200 JSON object.
 Run these commands in a dedicated root shell at the checkout root.
 Drain any in-flight call to the previously installed broker before installation.
-The successor serializes deploy and rollback with a lock on the broker state
-directory. It gives fetch 60 seconds, dependency installation and build 180
-seconds, and the final main-ref read 15 seconds, with a one-second termination
-grace for an expired command group. The broker leaves the active release and
-verified ledger alone when those waits fail. Offline rollback uses local state.
+The supervisor holds the broker state directory lock across deploy or rollback.
+If the calling shell or the transaction shell exits unexpectedly, the
+supervisor retains ownership until its child tree has exited, including
+workers in separate sessions. This uses Linux child subreaping and the
+supervisor's own procfs children list.
+Fetch has a 60-second deadline, dependency installation and build 180 seconds,
+and the final main-ref read 15 seconds. The command monitor gives descendants
+one second to terminate before killing and reaping them. If these operations
+fail before cutover, the active release and verified ledger stay as they were.
+An interrupted cutover leaves the recovery fence for verified offline rollback.
 
 ```bash
 set -euo pipefail
