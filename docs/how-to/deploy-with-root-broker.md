@@ -10,14 +10,28 @@ An active Deploy continues when another run is queued.
 GitHub Actions may replace a pending run in the deployment concurrency group.
 
 Before merging the workflow, restrict the `production` environment's deployment
-branches to `main` and set these environment variables to references to the
-verified evidence:
+branches to the single branch `main`. Set these environment variables to decimal
+GitHub Actions run IDs from this repository:
 
-- `WIKI_VERIFIED_BACKUP_EVIDENCE` for the verified production database backup.
-- `WIKI_SCHEMA_V0_MIGRATION_EVIDENCE` for the applied production schema baseline.
+- `WIKI_VERIFIED_BACKUP_EVIDENCE` requires the `Production backup` workflow
+  (`.github/workflows/production-backup.yml`) with a successful
+  `verify-production-backup-restore` job. Refresh the run ID before the original
+  run reaches 24 hours.
+- `WIKI_SCHEMA_V0_MIGRATION_EVIDENCE` requires the `Production schema v0` workflow
+  (`.github/workflows/production-schema-v0.yml`) with a successful
+  `verify-production-schema-v0` job.
 
-Deploy requires both references. Verification of the backup and application of
-the production migration are operational tasks outside the application deploy.
+Deploy checks GitHub for a completed, successful run from this repository's
+`main`. The evidence commit must be the deployed commit or one of its ancestors.
+The named job must pass in the evidence run's latest attempt. Backup
+evidence may come from a scheduled or manually dispatched run. Schema evidence
+must come from a manually dispatched run.
+
+These workflow paths define the evidence producer contract. The reviewed backup
+producer must demonstrate a restore of the production backup in an isolated
+environment. The reviewed schema producer must verify the applied schema on the
+production database. Both producers operate outside Deploy. If either producer
+or qualifying run is unavailable, Deploy stops before invoking the broker.
 
 The production deploy workflow keeps its host preflight and asks the root-owned
 `wiki-arcana-deploy` broker to deploy the workflow commit. The broker fetches a

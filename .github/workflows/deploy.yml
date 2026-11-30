@@ -64,6 +64,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: [verify-release]
     environment: production
+    permissions:
+      actions: read
+      contents: read
     runs-on:
       group: arcana-prd-host
       labels: [self-hosted, linux, arcana-prod, arcana-prd-host]
@@ -74,23 +77,15 @@ jobs:
       # and muneral.
       VAULT_ADDR: ${{ vars.VAULT_ADDR }}
     steps:
-      - name: Require verified backup and schema baseline evidence
-        env:
-          WIKI_VERIFIED_BACKUP_EVIDENCE: ${{ vars.WIKI_VERIFIED_BACKUP_EVIDENCE }}
-          WIKI_SCHEMA_V0_MIGRATION_EVIDENCE: ${{ vars.WIKI_SCHEMA_V0_MIGRATION_EVIDENCE }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$WIKI_VERIFIED_BACKUP_EVIDENCE" =~ [^[:space:]] ]]; then
-            echo '::error::Verified production database backup evidence is required' >&2
-            exit 1
-          fi
-          if [[ ! "$WIKI_SCHEMA_V0_MIGRATION_EVIDENCE" =~ [^[:space:]] ]]; then
-            echo '::error::Production schema v0 migration evidence is required' >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
           persist-credentials: false
+      - name: Require verified backup and schema baseline evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WIKI_VERIFIED_BACKUP_EVIDENCE: ${{ vars.WIKI_VERIFIED_BACKUP_EVIDENCE }}
+          WIKI_SCHEMA_V0_MIGRATION_EVIDENCE: ${{ vars.WIKI_SCHEMA_V0_MIGRATION_EVIDENCE }}
+        run: bash scripts/verify-production-db-evidence.sh
       - name: Runner broker preflight (A2-457)
         env:
           BROKER_PREFLIGHT_BIN: /usr/local/sbin/wiki-arcana-deploy
