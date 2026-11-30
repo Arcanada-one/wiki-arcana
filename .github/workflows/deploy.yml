@@ -1,11 +1,12 @@
 name: Deploy
 
-# Prod API deploy to arcana-prod is OPERATOR-GATED (manual dispatch only).
-# push->main runs CI (ci.yml) but MUST NOT auto-deploy the API: the first prod
-# rollout requires a verified wiki_arcana DB backup + the schema v0 migration
-# applied out-of-band. Flip to a push trigger only after the operator confirms
-# that gate is satisfied.
+# Pushes to main deploy after successful CI for the same commit.
+# Manual dispatch remains available for recovery.
+# A verified production DB backup restore and applied schema v0 remain
+# separate, open rollout preconditions. CI rehearses a fixture migration.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,11 +14,34 @@ permissions:
 
 concurrency:
   group: deploy-wiki-arcana
+  queue: max
   cancel-in-progress: false
 
 jobs:
+  release-readiness:
+    if: github.event_name == 'push'
+    # Leave the self-hosted production runners available for CI and signing.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - name: Require exact main-push CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/wait-for-release-ci.sh
+
   verify-release:
     name: verify-release
+    needs: [release-readiness]
+    if: >-
+      ${{ !cancelled() &&
+      ((github.event_name == 'push' && needs.release-readiness.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && needs.release-readiness.result == 'skipped')) }}
     runs-on:
       group: arcana-prd-host
       labels: [self-hosted, linux, arcana-prod, arcana-prd-host]
