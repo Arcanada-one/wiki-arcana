@@ -12,8 +12,11 @@ BUILD_ROOT='/var/lib/wiki-arcana-deploy/build'
 DEPLOY_ROOT='/srv/apps/wiki-arcana'
 RELEASES_DIR='/srv/apps/wiki-arcana/releases'
 CURRENT_LINK='/srv/apps/wiki-arcana/current'
-LOCK_FILE='/run/lock/wiki-arcana-deploy.lock'
 API_DECODER='/usr/local/lib/wiki-arcana-deploy/decode-http-json.py'
+COMMAND_MONITOR='/usr/local/lib/wiki-arcana-deploy/run-bounded.py'
+FETCH_SECONDS=60
+BUILD_SECONDS=180
+TIP_SECONDS=15
 
 # A temporary root is available only when the file is sourced by the test suite.
 # Executing the broker always uses the fixed production paths above.
@@ -23,12 +26,16 @@ if [[ "${BASH_SOURCE[0]}" != "$0" && -n "${WIKI_ARCANA_BROKER_TEST_ROOT:-}" ]]; 
   CURRENT_LINK="$DEPLOY_ROOT/current"
   BUILD_ROOT="$WIKI_ARCANA_BROKER_TEST_ROOT/var/build"
   CHECKOUT="$WIKI_ARCANA_BROKER_TEST_ROOT/var/repo"
-  LOCK_FILE="$WIKI_ARCANA_BROKER_TEST_ROOT/lock"
   API_DECODER="${BASH_SOURCE[0]%/*}/decode-http-json.py"
+  COMMAND_MONITOR="${BASH_SOURCE[0]%/*}/run-bounded.py"
+  FETCH_SECONDS="${WIKI_ARCANA_BROKER_TEST_DEADLINE:-2}"
+  BUILD_SECONDS="$FETCH_SECONDS"
+  TIP_SECONDS="$FETCH_SECONDS"
 fi
+LOCK_DIR="${CHECKOUT%/*}"
 VERIFIED_RELEASE="${CHECKOUT%/*}/verified-release"
 RECOVERY_REQUIRED="${CHECKOUT%/*}/recovery-required"
-readonly SERVICE BUILD_USER REPOSITORY_URL CHECKOUT BUILD_ROOT DEPLOY_ROOT RELEASES_DIR CURRENT_LINK LOCK_FILE API_DECODER VERIFIED_RELEASE RECOVERY_REQUIRED
+readonly SERVICE BUILD_USER REPOSITORY_URL CHECKOUT BUILD_ROOT DEPLOY_ROOT RELEASES_DIR CURRENT_LINK LOCK_DIR API_DECODER COMMAND_MONITOR FETCH_SECONDS BUILD_SECONDS TIP_SECONDS VERIFIED_RELEASE RECOVERY_REQUIRED
 
 valid_sha() {
   [[ "${1:-}" =~ ^[[:xdigit:]]{40}$ ]]
@@ -156,11 +163,11 @@ activate_release() {
 }
 
 ensure_checkout() {
-  install -d -o root -g root -m 0755 "$(dirname -- "$CHECKOUT")"
+  install -d -o root -g root -m 0755 "$(dirname -- "$CHECKOUT")" || return 1
   if [[ ! -d "$CHECKOUT/.git" ]]; then
-    install -d -o root -g root -m 0755 "$CHECKOUT"
-    git -C "$CHECKOUT" init
-    git -C "$CHECKOUT" remote add origin "$REPOSITORY_URL"
+    install -d -o root -g root -m 0755 "$CHECKOUT" || return 1
+    git -C "$CHECKOUT" init || return 1
+    git -C "$CHECKOUT" remote add origin "$REPOSITORY_URL" || return 1
   fi
   [[ "$(stat -c '%U:%G' "$CHECKOUT")" == 'root:root' ]] || {
     echo 'root checkout ownership is invalid' >&2
@@ -168,15 +175,37 @@ ensure_checkout() {
   }
 }
 
+run_bounded() {
+  local seconds="$1" monitor_pid='' interrupted=0 result
+  shift
+  # A trapped signal interrupts Bash's wait. Forward it to the monitor and
+  # keep waiting so the command group is gone before releasing the lock.
+  trap 'interrupted=143; if [[ -n "$monitor_pid" ]]; then kill -TERM "$monitor_pid" 2>/dev/null || true; fi' TERM
+  trap 'interrupted=130; if [[ -n "$monitor_pid" ]]; then kill -TERM "$monitor_pid" 2>/dev/null || true; fi' INT
+  trap 'interrupted=129; if [[ -n "$monitor_pid" ]]; then kill -TERM "$monitor_pid" 2>/dev/null || true; fi' HUP
+  python3 -IBS "$COMMAND_MONITOR" "$seconds" "$@" {lock_fd}<&- &
+  monitor_pid=$!
+  if (( interrupted != 0 )); then kill -TERM "$monitor_pid" 2>/dev/null || true; fi
+  while true; do
+    result=0
+    wait "$monitor_pid" || result=$?
+    if (( interrupted == 0 )) || ! kill -0 "$monitor_pid" 2>/dev/null; then break; fi
+  done
+  monitor_pid=''
+  trap - TERM INT HUP
+  if (( interrupted != 0 )); then return "$interrupted"; fi
+  return "$result"
+}
+
 fetch_commit() {
   local sha="$1"
-  ensure_checkout
-  git -C "$CHECKOUT" fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
-  git -C "$CHECKOUT" cat-file -e "${sha}^{commit}" 2>/dev/null || {
+  ensure_checkout || return 1
+  GIT_TERMINAL_PROMPT=0 run_bounded "$FETCH_SECONDS" git -C "$CHECKOUT" fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main' || return 1
+  GIT_NO_LAZY_FETCH=1 git -C "$CHECKOUT" cat-file -e "${sha}^{commit}" 2>/dev/null || {
     echo 'requested commit is not present in the fetched main history' >&2
     return 1
   }
-  git -C "$CHECKOUT" merge-base --is-ancestor "$sha" refs/remotes/origin/main || {
+  GIT_NO_LAZY_FETCH=1 git -C "$CHECKOUT" merge-base --is-ancestor "$sha" refs/remotes/origin/main || {
     echo 'requested commit is not reachable from main' >&2
     return 1
   }
@@ -188,11 +217,11 @@ build_release() {
   install -d -o root -g root -m 0755 "$BUILD_ROOT"
   rm -rf -- "$build_dir"
   install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 0700 "$build_dir" "$build_dir/home" "$build_dir/source"
-  git -C "$CHECKOUT" archive --format=tar "$sha" |
+  GIT_NO_LAZY_FETCH=1 git -C "$CHECKOUT" archive --format=tar "$sha" |
     runuser -u "$BUILD_USER" -- tar -xf - -C "$build_dir/source"
-  runuser -u "$BUILD_USER" -- env HOME="$build_dir/home" PATH='/usr/local/bin:/usr/bin:/bin' \
+  run_bounded "$BUILD_SECONDS" runuser -u "$BUILD_USER" -- env HOME="$build_dir/home" PATH='/usr/local/bin:/usr/bin:/bin' \
     /bin/bash -c 'set -euo pipefail; cd "$1"; corepack pnpm install --frozen-lockfile; corepack pnpm build' \
-    _ "$build_dir/source"
+    _ "$build_dir/source" || return 1
 
   local stage="$RELEASES_DIR/.staging-$sha-$$"
   rm -rf -- "$stage"
@@ -213,18 +242,18 @@ build_release() {
 }
 
 deploy_release() {
-  local sha="$1" event="$2"
+  local sha="$1" event="$2" anchor
   if [[ -e "$RECOVERY_REQUIRED" || -L "$RECOVERY_REQUIRED" ]]; then
     echo 'resolve the interrupted Wiki release before deploying' >&2
     return 1
   fi
-  fetch_commit "$sha"
-  if ! last_verified_revision >/dev/null; then
+  fetch_commit "$sha" || return 1
+  if ! anchor="$(last_verified_revision read-only)"; then
     echo 'qualify the current Wiki release before starting a forward deployment' >&2
     return 1
   fi
-  build_release "$sha"
-  activate_transaction "$sha" "$event" activate_release "$RELEASES_DIR/$sha"
+  build_release "$sha" || return 1
+  activate_transaction "$sha" "$event" "$anchor" activate_release "$RELEASES_DIR/$sha"
 }
 
 rollback_release() {
@@ -242,10 +271,19 @@ rollback_release() {
 }
 
 with_deploy_lock() {
-  install -d -o root -g root -m 0755 /run/lock
-  exec 9>"$LOCK_FILE"
-  flock -n 9 || { echo 'another wiki-arcana deployment is running' >&2; return 1; }
+  local lock_fd result
+  install -d -o root -g root -m 0755 "$LOCK_DIR" || return 1
+  # A stable directory inode avoids unlinking a lock file that another process opened.
+  exec {lock_fd}<"$LOCK_DIR" || return 1
+  if ! flock -n "$lock_fd"; then
+    exec {lock_fd}<&-
+    echo 'another wiki-arcana deployment is running' >&2
+    return 1
+  fi
   "$@"
+  result=$?
+  exec {lock_fd}<&-
+  return "$result"
 }
 
 record_verified_release() {
@@ -258,10 +296,14 @@ record_verified_release() {
 }
 
 require_current_main() {
-  local revision="$1" event="$2" tip
+  local revision="$1" event="$2" response tip result=0
   local tip_pattern=$'^([0-9a-f]{40})\trefs/heads/main$'
-  if ! tip="$(git -C "$CHECKOUT" ls-remote --exit-code origin refs/heads/main)" ||
-    [[ ! "$tip" =~ $tip_pattern ]]; then
+  response="$(mktemp "$LOCK_DIR/.live-tip.XXXXXX")" || return 1
+  GIT_TERMINAL_PROMPT=0 run_bounded "$TIP_SECONDS" git -C "$CHECKOUT" ls-remote --exit-code origin refs/heads/main >"$response" || result=$?
+  if IFS= read -r -d '' tip <"$response"; then result=1; fi
+  rm -f -- "$response" || return 1
+  tip="${tip%$'\n'}"
+  if (( result != 0 )) || [[ ! "$tip" =~ $tip_pattern ]]; then
     echo 'could not verify the live main ref before cutover' >&2
     return 1
   fi
@@ -282,9 +324,13 @@ clear_recovery_fence() {
 }
 
 activate_transaction() {
-  local sha="$1" event="$2"
-  shift 2
-  local previous='' already_fenced=false result=0
+  local sha="$1" event="$2" anchor="$3"
+  shift 3
+  local previous='' already_fenced=false
+  if [[ -n "$event" ]]; then
+    require_current_main "$sha" "$event" || return $?
+    if [[ ! -e "$VERIFIED_RELEASE" ]]; then record_verified_release "$anchor" || return 1; fi
+  fi
   if [[ -L "$CURRENT_LINK" ]]; then
     previous="$(readlink -f -- "$CURRENT_LINK")" || return 1
   fi
@@ -295,13 +341,6 @@ activate_transaction() {
     mkdir -- "$RECOVERY_REQUIRED" || return 1
   fi
 
-  if [[ -n "$event" ]]; then
-    require_current_main "$sha" "$event" || result=$?
-    if (( result != 0 )); then
-      clear_recovery_fence || return 1
-      return "$result"
-    fi
-  fi
   if "$@"; then
     if record_verified_release "$sha"; then
       clear_recovery_fence
@@ -336,7 +375,7 @@ last_verified_revision() {
     sha="${current##*/}"
     [[ "$current" == "$RELEASES_DIR/$sha" && -d "$current" ]] || return 1
     valid_sha "$sha" && health_check "$current" >&2 || return 1
-    record_verified_release "$sha" || return 1
+    if [[ "${1:-}" != read-only ]]; then record_verified_release "$sha" || return 1; fi
   fi
   valid_sha "$sha" || return 1
   printf '%s\n' "$sha"
@@ -352,7 +391,7 @@ rollback_and_record() {
     echo 'rollback must target the last verified revision or an ancestor in local history' >&2
     return 1
   }
-  activate_transaction "$sha" '' rollback_release "$sha"
+  activate_transaction "$sha" '' '' rollback_release "$sha"
 }
 
 main() {

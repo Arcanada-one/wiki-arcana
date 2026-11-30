@@ -1,4 +1,6 @@
-3733e4d61cf027148250180c093e0b29eef4ef2fd32bdff58d179a59893aa7ba  deploy/broker/wiki-arcana-deploy
+4abdf18381fd928cc0e6c9d92a388913eee95ebac9c5d8d84432d02df5e9c9f9  deploy/broker/wiki-arcana-deploy
 a760487cac56aeb5234d7c5bafaade4f30d78d4423eac7a148cdb0e59f47d795  deploy/broker/decode-http-json.py
-3733e4d61cf027148250180c093e0b29eef4ef2fd32bdff58d179a59893aa7ba  /usr/local/sbin/wiki-arcana-deploy
+74c21048b55bbdd6ec2e06e9d582eaf54ddb18bc097e4158fe0e11569925dc9f  deploy/broker/run-bounded.py
+4abdf18381fd928cc0e6c9d92a388913eee95ebac9c5d8d84432d02df5e9c9f9  /usr/local/sbin/wiki-arcana-deploy
 a760487cac56aeb5234d7c5bafaade4f30d78d4423eac7a148cdb0e59f47d795  /usr/local/lib/wiki-arcana-deploy/decode-http-json.py
+74c21048b55bbdd6ec2e06e9d582eaf54ddb18bc097e4158fe0e11569925dc9f  /usr/local/lib/wiki-arcana-deploy/run-bounded.py

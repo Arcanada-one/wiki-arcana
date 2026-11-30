@@ -60,10 +60,17 @@ sudo -n /usr/local/sbin/wiki-arcana-deploy status
 Before enabling automatic deployment, Root installs or reinstalls the
 reviewed identity-checking broker from the exact merged main checkout. The
 checksum manifest pins the reviewed source and installed bytes.
-The readiness and deployment runners need `python3` and `jq`. The broker
-installs its root-owned decoder alongside the broker. GitHub authorization
+The readiness and deployment runners need `python3` and `jq`. The installer
+places the HTTP decoder and command supervisor in a root-owned directory.
+GitHub authorization
 and loopback service checks require a complete HTTP 200 JSON object.
 Run these commands in a dedicated root shell at the checkout root.
+Drain any in-flight call to the previously installed broker before installation.
+The successor serializes deploy and rollback with a lock on the broker state
+directory. It gives fetch 60 seconds, dependency installation and build 180
+seconds, and the final main-ref read 15 seconds, with a one-second termination
+grace for an expired command group. The broker leaves the active release and
+verified ledger alone when those waits fail. Offline rollback uses local state.
 
 ```bash
 set -euo pipefail
@@ -76,6 +83,7 @@ test -f /usr/local/sbin/wiki-arcana-deploy
 test ! -L /usr/local/sbin/wiki-arcana-deploy
 test "$(stat -c '%U:%G:%a' /usr/local/sbin/wiki-arcana-deploy)" = root:root:755
 test "$(stat -c '%U:%G:%a' /usr/local/lib/wiki-arcana-deploy/decode-http-json.py)" = root:root:644
+test "$(stat -c '%U:%G:%a' /usr/local/lib/wiki-arcana-deploy/run-bounded.py)" = root:root:644
 sha256sum --check --strict deploy/broker/installed.sha256
 visudo -cf /etc/sudoers.d/wiki-arcana-deploy
 sha256sum /usr/local/sbin/wiki-arcana-deploy /etc/sudoers.d/wiki-arcana-deploy

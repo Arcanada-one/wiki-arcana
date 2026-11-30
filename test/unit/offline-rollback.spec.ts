@@ -45,7 +45,7 @@ it.each(['recorded', 'bootstrap'])('rolls back offline from a %s verified state 
         printf '\\n200'
       }
       id() { [[ "$*" == '-u' ]] && printf '0\\n'; }
-      install() { [[ "$*" == '-d -o root -g root -m 0755 /run/lock' ]]; }
+      install() { [[ "$*" == "-d -o root -g root -m 0755 $LOCK_DIR" ]]; }
       stat() {
         case "$*" in
           "-c %u:%a -- $VERIFIED_RELEASE") echo '0:600' ;;

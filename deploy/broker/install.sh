@@ -57,6 +57,7 @@ install -d -o root -g wiki-arcana -m 0755 /srv/apps/wiki-arcana
 install -d -o root -g wiki-arcana -m 0755 /srv/apps/wiki-arcana/releases
 install -d -o root -g root -m 0755 "$DECODER_DIR"
 install -o root -g root -m 0644 "$(dirname -- "${BASH_SOURCE[0]}")/decode-http-json.py" "$DECODER_DIR/decode-http-json.py"
+install -o root -g root -m 0644 "$(dirname -- "${BASH_SOURCE[0]}")/run-bounded.py" "$DECODER_DIR/run-bounded.py"
 install -o root -g root -m 0755 "$(dirname -- "${BASH_SOURCE[0]}")/wiki-arcana-deploy" "$BROKER_PATH"
 
 sudoers_tmp="$(mktemp /etc/sudoers.d/.wiki-arcana-deploy.XXXXXX)"

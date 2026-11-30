@@ -39,3 +39,15 @@ it.each([
   expect(result.stdout).toContain(`${scenario} ${fault} fault kept the previous state`);
   expect(result.stdout).toContain(`${scenario} retry verified the selected release`);
 });
+
+it.each(['fetch', 'tip', 'tip-unrecorded', 'interrupted'])('bounds a %s remote wait and releases the rollback lock', (scenario) => {
+  const result = spawnSync('bash', ['test/unit/fixtures/wiki-broker-remote-deadline.sh', scenario], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH },
+    timeout: 25_000,
+  });
+  expect(result.status, result.stderr || result.stdout).toBe(0);
+  expect(result.stdout).toContain(`${scenario} left link, ledger, restart count and fence unchanged and reaped both processes`);
+  expect(result.stdout).toContain('offline rollback succeeded while the remote fixture remained unavailable');
+});

@@ -7,6 +7,7 @@ source "$root/deploy/broker/wiki-arcana-deploy"
 # rollback fixture exercises the ancestry boundary using real Git objects.
 if [[ -n "${WIKI_ARCANA_BROKER_TEST_ROOT:-}" ]]; then
   mkdir -p -- "${CHECKOUT%/*}"
+  run_bounded() { shift; "$@"; }
   # These identity checks represent an already qualified installation.
   # The transaction fixture exercises first-activation anchor creation and validation.
   if [[ "${BROKER_VERB:-}" == deploy ]]; then
