@@ -30,12 +30,15 @@ jobs:
           persist-credentials: false
       - name: Require exact main-push CI
         id: ready
-        uses: ./.github/actions/deploy-credential
         env:
           WIKI_AUTO_DEPLOY_ENABLED: ${{ vars.WIKI_AUTO_DEPLOY_ENABLED }}
-        with:
-          operation: readiness
-          credential: ${{ github.token }}
+          WIKI_STEP_CREDENTIAL: ${{ github.token }}
+        run: |
+          set +x
+          set +a
+          declare +x wiki_credential="$WIKI_STEP_CREDENTIAL"
+          unset WIKI_STEP_CREDENTIAL GH_TOKEN GITHUB_TOKEN ACTIONS_RUNTIME_TOKEN OPSBOT_API_KEY OPSBOT_API_KEY_FALLBACK OPSBOT_KEY
+          printf '%s\n' "$wiki_credential" | bash scripts/ci/wiki-release-readiness.sh
 
   verify-release:
     name: verify-release
@@ -110,10 +113,14 @@ jobs:
           severity-overrides: ${{ vars.PREFLIGHT_ARCANA_PROD_OVERRIDES_JSON }}
       - name: Deploy immutable commit to local production host
         id: activation
-        uses: ./.github/actions/deploy-credential
-        with:
-          operation: activation
-          credential: ${{ github.token }}
+        env:
+          WIKI_STEP_CREDENTIAL: ${{ github.token }}
+        run: |
+          set +x
+          set +a
+          declare +x wiki_credential="$WIKI_STEP_CREDENTIAL"
+          unset WIKI_STEP_CREDENTIAL GH_TOKEN GITHUB_TOKEN ACTIONS_RUNTIME_TOKEN OPSBOT_API_KEY OPSBOT_API_KEY_FALLBACK OPSBOT_KEY
+          printf '%s\n' "$wiki_credential" | bash scripts/ci/wiki-release-activation.sh
       - name: Post-deploy health
         if: steps.activation.outputs.superseded != 'true'
         run: |
@@ -141,9 +148,12 @@ jobs:
           echo "wiki-arcana running revision: $GITHUB_SHA"
       - name: Emit deduplicated fatal evidence
         if: failure()
-        uses: ./.github/actions/deploy-credential
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        with:
-          operation: notify
-          credential: ${{ secrets.OPSBOT_API_KEY }}
+          WIKI_STEP_CREDENTIAL: ${{ secrets.OPSBOT_API_KEY }}
+        run: |
+          set +x
+          set +a
+          declare +x wiki_credential="${WIKI_STEP_CREDENTIAL:-}"
+          unset WIKI_STEP_CREDENTIAL GH_TOKEN GITHUB_TOKEN ACTIONS_RUNTIME_TOKEN OPSBOT_API_KEY OPSBOT_API_KEY_FALLBACK OPSBOT_KEY
+          printf '%s\n' "$wiki_credential" | bash scripts/ci/wiki-deploy-notify.sh

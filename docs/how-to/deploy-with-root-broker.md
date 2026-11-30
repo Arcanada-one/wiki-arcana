@@ -16,7 +16,9 @@ self-hosted general runner, and live main is read before the first CI query,
 on each subsequent poll and before authorization. A superseded push skips
 without taking the production queue. The production job verifies the installed
 broker SHA-256 and checks live main again immediately before invoking it.
-Failed or invalid tip lookups refuse authorization or activation.
+The broker checks the remote main ref under its lock again after the build,
+before switching the release. A push superseded during the build skips.
+A stale manual request or a failed or invalid tip lookup refuses activation.
 
 Manual `workflow_dispatch` retains release verification and requires the
 current `main` revision at both tip checks. It uses the same production
@@ -49,7 +51,7 @@ The `ci-runner-deploy` account can invoke only these broker verbs through
 passwordless sudo:
 
 ```sh
-sudo -n /usr/local/sbin/wiki-arcana-deploy deploy <40-hex-sha>
+sudo -n /usr/local/sbin/wiki-arcana-deploy deploy <40-hex-sha> workflow_dispatch
 sudo -n /usr/local/sbin/wiki-arcana-deploy health
 sudo -n /usr/local/sbin/wiki-arcana-deploy rollback <40-hex-sha>
 sudo -n /usr/local/sbin/wiki-arcana-deploy status
@@ -74,7 +76,7 @@ sha256sum /usr/local/sbin/wiki-arcana-deploy /etc/sudoers.d/wiki-arcana-deploy
 source deploy/broker/access-probes.sh
 broker=/usr/local/sbin/wiki-arcana-deploy
 fixture_sha=0000000000000000000000000000000000000000
-probe_sudo_access ci-runner-deploy "$broker" deploy "$fixture_sha"
+probe_sudo_access ci-runner-deploy "$broker" deploy "$fixture_sha" push
 probe_sudo_access ci-runner-deploy "$broker" rollback "$fixture_sha"
 probe_sudo_access ci-runner-deploy "$broker" health
 probe_sudo_access ci-runner-deploy "$broker" status
@@ -92,7 +94,11 @@ For an incident, inspect the active release with `status`, check the service
 with `health`, and roll back to a known release SHA with `rollback <sha>`. The
 broker records the exact last verified revision in the root-owned
 `/var/lib/wiki-arcana-deploy/verified-release` state file after verified
-deployment or rollback. The `rollback` command uses only local Git objects,
+deployment or rollback. A transaction fence is set before switching. If
+verified state publication fails, the broker restores and verifies the
+predecessor while leaving its state record intact. An unresolved transaction
+reports `recovery=required` and blocks forward deploy and health claims.
+A successful explicit recovery clears the fence. The `rollback` command uses only local Git objects,
 staged releases and loopback health and identity. It takes the same host lock
 as deploy and may select only the recorded revision or a local ancestor of it.
 Missing or unrelated commits, including a newer staged release, are refused.

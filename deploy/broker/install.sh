@@ -69,7 +69,10 @@ visudo -cf "$SUDOERS_PATH"
 
 for broker_verb in deploy health rollback status; do
   case "$broker_verb" in
-    deploy|rollback)
+    deploy)
+      probe_args=("$BROKER_PATH" "$broker_verb" 0000000000000000000000000000000000000000 push)
+      ;;
+    rollback)
       probe_args=("$BROKER_PATH" "$broker_verb" 0000000000000000000000000000000000000000)
       ;;
     health|status)

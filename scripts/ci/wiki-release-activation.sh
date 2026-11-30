@@ -17,4 +17,10 @@ if [[ "$current" == false ]]; then
   exit 0
 fi
 [[ "$current" == true ]]
-sudo -n /usr/local/sbin/wiki-arcana-deploy deploy "${GITHUB_SHA}"
+result=0
+sudo -n /usr/local/sbin/wiki-arcana-deploy deploy "$GITHUB_SHA" "$GITHUB_EVENT_NAME" || result=$?
+if [[ "$result" == 76 && "$GITHUB_EVENT_NAME" == push ]]; then
+  printf 'superseded=true\n' >>"$GITHUB_OUTPUT"
+  exit 0
+fi
+exit "$result"

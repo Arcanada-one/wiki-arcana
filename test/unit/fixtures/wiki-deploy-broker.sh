@@ -7,5 +7,11 @@ source "$root/deploy/broker/wiki-arcana-deploy"
 # rollback fixture exercises the ancestry boundary using real Git objects.
 if [[ -n "${WIKI_ARCANA_BROKER_TEST_ROOT:-}" ]]; then
   mkdir -p -- "${CHECKOUT%/*}"
-  git() { [[ "$*" == *"merge-base --is-ancestor "* ]]; }
+  git() {
+    case "$*" in
+      *"ls-remote --exit-code origin refs/heads/main") printf '%s\trefs/heads/main\n' "$CANDIDATE_SHA" ;;
+      *"merge-base --is-ancestor "*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
 fi

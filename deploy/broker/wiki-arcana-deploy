@@ -25,7 +25,8 @@ if [[ "${BASH_SOURCE[0]}" != "$0" && -n "${WIKI_ARCANA_BROKER_TEST_ROOT:-}" ]]; 
   LOCK_FILE="$WIKI_ARCANA_BROKER_TEST_ROOT/lock"
 fi
 VERIFIED_RELEASE="${CHECKOUT%/*}/verified-release"
-readonly SERVICE BUILD_USER REPOSITORY_URL CHECKOUT BUILD_ROOT DEPLOY_ROOT RELEASES_DIR CURRENT_LINK LOCK_FILE VERIFIED_RELEASE
+RECOVERY_REQUIRED="${CHECKOUT%/*}/recovery-required"
+readonly SERVICE BUILD_USER REPOSITORY_URL CHECKOUT BUILD_ROOT DEPLOY_ROOT RELEASES_DIR CURRENT_LINK LOCK_FILE VERIFIED_RELEASE RECOVERY_REQUIRED
 
 valid_sha() {
   [[ "${1:-}" =~ ^[[:xdigit:]]{40}$ ]]
@@ -38,7 +39,11 @@ normalise_sha() {
 
 validate_arguments() {
   case "${1:-}" in
-    deploy|rollback)
+    deploy)
+      valid_sha "${2:-}" &&
+        { [[ $# -eq 2 ]] || [[ $# -eq 3 && ( "$3" == push || "$3" == workflow_dispatch ) ]]; }
+      ;;
+    rollback)
       [[ $# -eq 2 ]] && valid_sha "$2"
       ;;
     health|status)
@@ -197,10 +202,14 @@ build_release() {
 }
 
 deploy_release() {
-  local sha="$1"
+  local sha="$1" event="$2"
+  if [[ -e "$RECOVERY_REQUIRED" || -L "$RECOVERY_REQUIRED" ]]; then
+    echo 'resolve the interrupted Wiki release before deploying' >&2
+    return 1
+  fi
   fetch_commit "$sha"
   build_release "$sha"
-  activate_release "$RELEASES_DIR/$sha" && record_verified_release "$sha"
+  activate_transaction "$sha" "$event" activate_release "$RELEASES_DIR/$sha"
 }
 
 rollback_release() {
@@ -233,6 +242,71 @@ record_verified_release() {
   fi
 }
 
+require_current_main() {
+  local revision="$1" event="$2" tip
+  local tip_pattern=$'^([0-9a-f]{40})\trefs/heads/main$'
+  if ! tip="$(git -C "$CHECKOUT" ls-remote --exit-code origin refs/heads/main)" ||
+    [[ ! "$tip" =~ $tip_pattern ]]; then
+    echo 'could not verify the live main ref before cutover' >&2
+    return 1
+  fi
+  [[ "${BASH_REMATCH[1]}" != "$revision" ]] || return 0
+  if [[ "$event" == push ]]; then
+    echo 'superseded push skipped before cutover' >&2
+    return 76
+  fi
+  echo 'manual deployment no longer matches live main' >&2
+  return 1
+}
+
+clear_recovery_fence() {
+  rmdir -- "$RECOVERY_REQUIRED" || {
+    echo 'could not clear the recovery fence; operator recovery is required' >&2
+    return 1
+  }
+}
+
+activate_transaction() {
+  local sha="$1" event="$2"
+  shift 2
+  local previous='' already_fenced=false result=0
+  if [[ -L "$CURRENT_LINK" ]]; then
+    previous="$(readlink -f -- "$CURRENT_LINK")" || return 1
+  fi
+  if [[ -e "$RECOVERY_REQUIRED" || -L "$RECOVERY_REQUIRED" ]]; then
+    [[ -z "$event" && -d "$RECOVERY_REQUIRED" && ! -L "$RECOVERY_REQUIRED" ]] || return 1
+    already_fenced=true
+  else
+    mkdir -- "$RECOVERY_REQUIRED" || return 1
+  fi
+
+  if [[ -n "$event" ]]; then
+    require_current_main "$sha" "$event" || result=$?
+    if (( result != 0 )); then
+      clear_recovery_fence || return 1
+      return "$result"
+    fi
+  fi
+  if "$@"; then
+    if record_verified_release "$sha"; then
+      clear_recovery_fence
+      return
+    fi
+    echo 'could not publish verified release state; restoring previous release' >&2
+    if [[ -z "$previous" ]]; then
+      rm -f -- "$CURRENT_LINK" && restart_service || true
+      return 1
+    fi
+    atomic_current_link "$previous" && restart_service || return 1
+  fi
+
+  if [[ "$already_fenced" == false && -n "$previous" &&
+    "$(readlink -f -- "$CURRENT_LINK")" == "$previous" ]] && check_existing_release "$previous"; then
+    clear_recovery_fence || return 1
+  fi
+  return 1
+}
+
 last_verified_revision() {
   local current sha
   if [[ -e "$VERIFIED_RELEASE" || -L "$VERIFIED_RELEASE" ]]; then
@@ -240,7 +314,8 @@ last_verified_revision() {
        "$(stat -c '%u:%a' -- "$VERIFIED_RELEASE")" == 0:600 ]] || return 1
     IFS= read -r sha <"$VERIFIED_RELEASE" || return 1
   else
-    # Bootstrap an upgraded broker from the exact locally serving revision.
+    # Never bootstrap from a release that may have been interrupted.
+    [[ ! -e "$RECOVERY_REQUIRED" && ! -L "$RECOVERY_REQUIRED" ]] || return 1
     [[ -L "$CURRENT_LINK" ]] || return 1
     current="$(readlink -f -- "$CURRENT_LINK")" || return 1
     sha="${current##*/}"
@@ -262,18 +337,18 @@ rollback_and_record() {
     echo 'rollback must target the last verified revision or an ancestor in local history' >&2
     return 1
   }
-  rollback_release "$sha" || return
-  record_verified_release "$sha"
+  activate_transaction "$sha" '' rollback_release "$sha"
 }
 
 main() {
   [[ "$(id -u)" -eq 0 ]] || { echo 'must run as root' >&2; return 1; }
   validate_arguments "$@" || { echo 'invalid broker command or arguments' >&2; return 2; }
+  if [[ "$1" == health && ( -e "$RECOVERY_REQUIRED" || -L "$RECOVERY_REQUIRED" ) ]]; then return 1; fi
   case "${1:-}" in
     deploy)
       local sha
       sha="$(normalise_sha "$2")" || return $?
-      with_deploy_lock deploy_release "$sha"
+      with_deploy_lock deploy_release "$sha" "${3:-workflow_dispatch}"
       ;;
     rollback)
       local sha
@@ -287,6 +362,10 @@ main() {
       check_existing_release "$current"
       ;;
     status)
+      if [[ -e "$RECOVERY_REQUIRED" || -L "$RECOVERY_REQUIRED" ]]; then
+        echo 'recovery=required'
+        return 1
+      fi
       if [[ -L "$CURRENT_LINK" ]]; then
         printf 'current=%s\n' "$(readlink -f -- "$CURRENT_LINK")"
       else

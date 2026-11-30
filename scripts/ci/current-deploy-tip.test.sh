@@ -15,7 +15,7 @@ export GITHUB_EVENT_NAME=push GITHUB_API_URL=https://api.example.invalid
 export GITHUB_REPOSITORY=example/repo GH_TOKEN=fixture-gh-secret
 export github_token=inherited-placeholder
 export GITHUB_OUTPUT="$tmpdir/output" CALLS="$tmpdir/broker"
-export BROKEN_API="" BAD_RESPONSE="" API_STATUS=200
+export BROKEN_API="" BAD_RESPONSE="" API_STATUS=200 BROKER_STATUS=0
 
 curl() {
   local header
@@ -35,6 +35,7 @@ curl() {
 sudo() {
   [[ ! -v GH_TOKEN && "$*" != *fixture-gh-secret* ]] || return 90
   printf '%s\n' "$*" >>"$CALLS"
+  return "$BROKER_STATUS"
 }
 # Model a qualified installation here. The opt-in spec checks real broker digests.
 sha256sum() {
@@ -77,5 +78,13 @@ fi
 GITHUB_EVENT_NAME=workflow_dispatch activate "$newer"
 [[ "$(wc -l <"$CALLS")" -eq 2 ]]
 [[ "$(grep -cF " deploy $newer" "$CALLS")" -eq 2 ]]
+
+# The broker also checks after building. Its supersession code is a push skip.
+: >"$GITHUB_OUTPUT"
+BROKER_STATUS=76 activate "$newer"
+[[ "$(cat "$GITHUB_OUTPUT")" == superseded=true ]]
+: >"$GITHUB_OUTPUT"
+if BROKER_STATUS=76 GITHUB_EVENT_NAME=workflow_dispatch activate "$newer"; then exit 1; fi
+[[ ! -s "$GITHUB_OUTPUT" ]]
 
 echo 'deployment tip guard self-test: PASS'

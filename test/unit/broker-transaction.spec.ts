@@ -1,0 +1,40 @@
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { expect, it } from 'vitest';
+
+const root = resolve(import.meta.dirname, '../..');
+
+function exercise(scenario: string, fault?: string) {
+  return spawnSync('bash', ['test/unit/fixtures/wiki-broker-transaction.sh', scenario, ...(fault ? [fault] : [])], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH },
+    timeout: 15_000,
+  });
+}
+
+it.each([
+  ['advance-push', 76],
+  ['advance-manual', 1],
+  ['unavailable', 1],
+  ['malformed', 1],
+])('refuses the cutover when the post-build main read is %s', (scenario, status) => {
+  const result = exercise(scenario);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain(`${scenario} refused switch with status ${status}`);
+});
+
+it.each([
+  ['deploy', 'allocate'],
+  ['deploy', 'write'],
+  ['deploy', 'replace'],
+  ['rollback', 'allocate'],
+  ['rollback', 'write'],
+  ['rollback', 'replace'],
+  ['rollback-unverified', 'replace'],
+])('recovers or fences state after a %s publication %s fault and permits retry', (scenario, fault) => {
+  const result = exercise(scenario, fault);
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain(`${scenario} ${fault} fault kept the previous state`);
+  expect(result.stdout).toContain(`${scenario} retry verified the selected release`);
+});

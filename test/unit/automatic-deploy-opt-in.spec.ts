@@ -156,10 +156,10 @@ describe('activation broker identity', () => {
           printf 'broker called: %s\\n' "$*"
         }
         ${script}
-      `], { cwd: directory, encoding: 'utf8', input: 'fixture-api-credential\n', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha, GH_TOKEN: 'fixture-api-credential', github_token: 'inherited-placeholder' } });
+      `], { cwd: directory, encoding: 'utf8', input: 'fixture-api-credential\n', env: { PATH: process.env.PATH, GITHUB_SHA: eventSha, GITHUB_EVENT_NAME: 'push', GH_TOKEN: 'fixture-api-credential', github_token: 'inherited-placeholder' } });
       if (authorized) {
         expect(result.status, result.stderr).toBe(0);
-        expect(result.stdout).toContain(`broker called: -n /usr/local/sbin/wiki-arcana-deploy deploy ${eventSha}`);
+        expect(result.stdout).toContain(`broker called: -n /usr/local/sbin/wiki-arcana-deploy deploy ${eventSha} push`);
       } else {
         expect(result.status).toBe(1);
         expect(result.stderr).toContain('Wiki deploy broker identity mismatch');

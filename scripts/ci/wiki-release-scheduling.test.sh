@@ -43,7 +43,7 @@ sleep() {
 }
 sha256sum() { test "$*" = '--check --strict --status deploy/broker/installed.sha256'; }
 sudo() {
-  [[ "$*" == "-n /usr/local/sbin/wiki-arcana-deploy deploy $CURRENT" ]] || return 94
+  [[ "$*" == "-n /usr/local/sbin/wiki-arcana-deploy deploy $CURRENT $GITHUB_EVENT_NAME" ]] || return 94
   printf '%s %s\n' "$GITHUB_EVENT_NAME" "$GITHUB_SHA" >>"$FIXTURE/broker"
 }
 export -f curl sha256sum sleep sudo
