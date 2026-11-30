@@ -4,6 +4,36 @@ import { expect, it } from 'vitest';
 
 const root = resolve(import.meta.dirname, '../..');
 
+it.each([
+  'none',
+  'build-root',
+  'build-reset',
+  'build-setup',
+  'archive',
+  'extract',
+  'build',
+  'stage-reset',
+  'stage-setup',
+  'copy',
+  'ownership',
+  'permissions',
+  'build-cleanup',
+  'current-resolution',
+  'existing-removal',
+  'publish',
+])('checks release preparation with fault %s before activation', (fault) => {
+  const result = spawnSync('bash', ['test/unit/fixtures/wiki-broker-build-stage.sh', fault], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH },
+    timeout: 15_000,
+  });
+  expect(result.status, result.stderr || result.stdout).toBe(0);
+  expect(result.stdout).toContain(
+    fault === 'none' ? 'complete release reached activation' : `${fault} failed before stage publication or activation`,
+  );
+});
+
 function exercise(scenario: string, fault?: string) {
   return spawnSync('bash', ['test/unit/fixtures/wiki-broker-transaction.sh', scenario, ...(fault ? [fault] : [])], {
     cwd: root,

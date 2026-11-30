@@ -214,32 +214,43 @@ fetch_commit() {
 build_release() {
   local sha="$1"
   local build_dir="$BUILD_ROOT/$sha"
-  install -d -o root -g root -m 0755 "$BUILD_ROOT"
-  rm -rf -- "$build_dir"
-  install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 0700 "$build_dir" "$build_dir/home" "$build_dir/source"
+  # The caller tests our status, so Bash errexit does not protect this function.
+  install -d -o root -g root -m 0755 "$BUILD_ROOT" || return 1
+  rm -rf -- "$build_dir" || return 1
+  install -d -o "$BUILD_USER" -g "$BUILD_USER" -m 0700 "$build_dir" "$build_dir/home" "$build_dir/source" || return 1
   GIT_NO_LAZY_FETCH=1 git -C "$CHECKOUT" archive --format=tar "$sha" |
-    runuser -u "$BUILD_USER" -- tar -xf - -C "$build_dir/source"
+    runuser -u "$BUILD_USER" -- tar -xf - -C "$build_dir/source" || return 1
   run_bounded "$BUILD_SECONDS" runuser -u "$BUILD_USER" -- env HOME="$build_dir/home" PATH='/usr/local/bin:/usr/bin:/bin' \
     /bin/bash -c 'set -euo pipefail; cd "$1"; corepack pnpm install --frozen-lockfile; corepack pnpm build' \
     _ "$build_dir/source" || return 1
 
+  stage_release "$sha" "$build_dir"
+}
+
+stage_release() (
+  local sha="$1" build_dir="$2"
   local stage="$RELEASES_DIR/.staging-$sha-$$"
-  rm -rf -- "$stage"
-  install -d -o root -g wiki-arcana -m 0750 "$stage"
-  cp -a -- "$build_dir/source/." "$stage/"
-  chown -R root:wiki-arcana "$stage"
-  chmod -R u=rwX,g=rX,o= "$stage"
-  if [[ -e "$RELEASES_DIR/$sha" ]]; then
-    if [[ "$(readlink -f -- "$CURRENT_LINK" 2>/dev/null || true)" == "$RELEASES_DIR/$sha" ]]; then
+  local target="$RELEASES_DIR/$sha" current
+  rm -rf -- "$stage" || return 1
+  # The EXIT trap is local to this subshell. A failed stage stays unpublished.
+  trap 'if [[ -e "$stage" || -L "$stage" ]]; then rm -rf -- "$stage" || echo "failed to remove the unpublished release stage" >&2; fi' EXIT
+  install -d -o root -g wiki-arcana -m 0750 "$stage" || return 1
+  cp -a -- "$build_dir/source/." "$stage/" || return 1
+  chown -R root:wiki-arcana "$stage" || return 1
+  chmod -R u=rwX,g=rX,o= "$stage" || return 1
+  rm -rf -- "$build_dir" || return 1
+  if [[ -e "$target" || -L "$target" ]]; then
+    if [[ -L "$CURRENT_LINK" ]]; then
+      current="$(readlink -f -- "$CURRENT_LINK")" || return 1
+    fi
+    if [[ "${current:-}" == "$target" ]]; then
       echo 'requested release is already current; refusing to replace it in place' >&2
-      rm -rf -- "$stage"
       return 1
     fi
-    rm -rf -- "${RELEASES_DIR:?}/$sha"
+    rm -rf -- "$target" || return 1
   fi
-  mv -- "$stage" "$RELEASES_DIR/$sha"
-  rm -rf -- "$build_dir"
-}
+  mv -T -- "$stage" "$target" || return 1
+)
 
 deploy_release() {
   local sha="$1" event="$2" anchor
