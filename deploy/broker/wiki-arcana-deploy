@@ -127,6 +127,28 @@ restart_service() {
   systemctl restart "$SERVICE"
 }
 
+query_service_jobs() {
+  run_bounded 2 systemctl list-jobs --no-legend --no-pager --plain --no-ask-password "$SERVICE"
+}
+
+wait_for_service_jobs() {
+  local jobs row attempt
+  local job_pattern='^[[:blank:]]*[1-9][0-9]*[[:blank:]]+wiki-arcana\.service[[:blank:]]+[^[:space:]]+[[:blank:]]+(waiting|running)[[:blank:]]*$'
+  for attempt in {1..10}; do
+    jobs="$(query_service_jobs)" || break
+    [[ -n "$jobs" ]] || return 0
+    while IFS= read -r row; do
+      if [[ ! "$row" =~ $job_pattern ]]; then
+        echo 'unrecognized Wiki service manager job state' >&2
+        return 1
+      fi
+    done <<< "$jobs"
+    if (( attempt < 10 )); then sleep 1 || break; fi
+  done
+  echo 'Wiki service manager jobs did not settle; recovery remains fenced' >&2
+  return 1
+}
+
 activate_release() {
   local target="$1"
   local legacy_policy="${2:-}"
@@ -145,6 +167,7 @@ activate_release() {
     return 0
   fi
 
+  wait_for_service_jobs || return 1
   if [[ -n "$previous" ]]; then
     echo 'release activation failed; restoring previous release' >&2
     atomic_current_link "$previous" || { echo 'failed to restore previous release link' >&2; return 1; }
@@ -250,9 +273,11 @@ stage_release() (
       echo 'requested release is already current; refusing to replace it in place' >&2
       return 1
     fi
-    rm -rf -- "$target" || return 1
+    [[ -d "$target" && ! -L "$target" ]] || return 1
+    python3 -IBS "$COMMAND_MONITOR" --exchange "$stage" "$target" || return 1
+  else
+    mv -T -- "$stage" "$target" || return 1
   fi
-  mv -T -- "$stage" "$target" || return 1
 )
 
 deploy_release() {
@@ -363,6 +388,7 @@ activate_transaction() {
   fi
   if [[ -e "$RECOVERY_REQUIRED" || -L "$RECOVERY_REQUIRED" ]]; then
     [[ -z "$event" && -d "$RECOVERY_REQUIRED" && ! -L "$RECOVERY_REQUIRED" ]] || return 1
+    wait_for_service_jobs || return 1
     already_fenced=true
   else
     mkdir -- "$RECOVERY_REQUIRED" || return 1
@@ -382,7 +408,8 @@ activate_transaction() {
   fi
 
   if [[ "$already_fenced" == false && -n "$previous" &&
-    "$(readlink -f -- "$CURRENT_LINK")" == "$previous" ]] && check_existing_release "$previous"; then
+    "$(readlink -f -- "$CURRENT_LINK")" == "$previous" ]] &&
+    wait_for_service_jobs && check_existing_release "$previous"; then
     clear_recovery_fence || return 1
   fi
   return 1

@@ -10,6 +10,15 @@ source deploy/broker/wiki-arcana-deploy
 
 candidate=1111111111111111111111111111111111111111
 previous=2222222222222222222222222222222222222222
+if [[ "$fault" == publish-replacement ]]; then
+  # Install an actual approved ancestor in a disposable repository.
+  command git init -q "$CHECKOUT"
+  tree="$(command git -C "$CHECKOUT" mktree </dev/null)"
+  export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+  export GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+  candidate="$(command git -C "$CHECKOUT" commit-tree "$tree" -m approved-rollback)"
+  previous="$(command git -C "$CHECKOUT" commit-tree "$tree" -p "$candidate" -m current)"
+fi
 build_path="$BUILD_ROOT/$candidate"
 stage_path="$RELEASES_DIR/.staging-$candidate-$$"
 release_path="$RELEASES_DIR/$candidate"
@@ -18,9 +27,10 @@ ln -s "$RELEASES_DIR/$previous" "$CURRENT_LINK"
 printf '%s\n' "$previous" >"$VERIFIED_RELEASE"
 printf 'fixture payload\n' >"$sandbox/source/payload"
 case "$fault" in
-  current-resolution|existing-removal)
+  current-resolution|publish-replacement|replace)
     mkdir "$release_path"
     printf 'existing release\n' >"$release_path/retained"
+    printf '%s\n' "$candidate" >"$release_path/build-revision.txt"
     ;;
 esac
 
@@ -56,7 +66,6 @@ rm() {
       fi
       ;;
     "$stage_path") fail_at stage-reset || return $? ;;
-    "$release_path") fail_at existing-removal || return $? ;;
   esac
   command rm "$@"
 }
@@ -108,8 +117,20 @@ readlink() {
 
 mv() {
   [[ "${!#}" == "$release_path" ]] || return 75
+  fail_at publish-replacement || return $?
   fail_at publish || return $?
   command mv "$@"
+}
+
+python3() {
+  if [[ "$fault" == publish-replacement && "${3:-}" == --exchange ]]; then
+    [[ -f "$release_path/retained" ]] || return 75
+    printf '%s\n' "$fault" >>"$sandbox/fault"
+    # Real exchange fails for a missing operand while the approved target exists.
+    command python3 "$1" "$2" "$3" "$stage_path.missing" "$5"
+  else
+    command python3 "$@"
+  fi
 }
 
 activate_transaction() {
@@ -119,10 +140,11 @@ activate_transaction() {
 
 result=0
 main deploy "$candidate" push || result=$?
-if [[ "$fault" == none ]]; then
+if [[ "$fault" == none || "$fault" == replace ]]; then
   [[ "$result" == 0 && -f "$sandbox/activation" && ! -e "$stage_path" ]]
   [[ "$(cat "$release_path/payload")" == 'fixture payload' ]]
   [[ "$(cat "$release_path/build-revision.txt")" == "$candidate" ]]
+  [[ ! -e "$release_path/retained" ]]
   printf 'complete release reached activation\n'
 else
   [[ "$(cat "$sandbox/fault")" == "$fault" && "$result" == 1 ]]
@@ -130,7 +152,13 @@ else
   [[ "$(command readlink -f -- "$CURRENT_LINK")" == "$RELEASES_DIR/$previous" ]]
   [[ "$(cat "$VERIFIED_RELEASE")" == "$previous" ]]
   case "$fault" in
-    current-resolution|existing-removal) [[ "$(cat "$release_path/retained")" == 'existing release' ]] ;;
+    current-resolution|publish-replacement)
+      [[ "$(cat "$release_path/retained")" == 'existing release' ]]
+      [[ "$(cat "$release_path/build-revision.txt")" == "$candidate" ]]
+      if [[ "$fault" == publish-replacement ]]; then
+        command git -C "$CHECKOUT" merge-base --is-ancestor "$candidate" "$previous"
+      fi
+      ;;
     *) [[ ! -e "$release_path" ]] ;;
   esac
   printf '%s failed before stage publication or activation\n' "$fault"

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 
 const root = resolve(import.meta.dirname, '../..');
 
-it.each(['controller-kill', 'launcher-kill', 'separate-session', 'uncertain-cutover'])(
+it.each(['controller-kill', 'launcher-kill', 'guardian-kill', 'separate-session', 'uncertain-cutover'])(
   'holds the deploy lock through cleanup after %s',
   (scenario) => {
     const result = spawnSync('python3', ['-B', 'test/unit/fixtures/wiki-broker-lock.py', scenario], {
@@ -18,8 +18,20 @@ it.each(['controller-kill', 'launcher-kill', 'separate-session', 'uncertain-cuto
   },
 );
 
+it('keeps recovery fenced while the service manager job is unresolved', () => {
+  const result = spawnSync('python3', ['-B', 'test/unit/fixtures/wiki-broker-lock.py', 'manager-pending'], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH },
+    timeout: 25_000,
+  });
+  expect(result.status, result.stderr || result.stdout).toBe(0);
+  expect(result.stdout).toContain('manager-pending: fence retained through uncertain outcomes; terminal job and rollback verified');
+});
+
 it.each([
   'none',
+  'replace',
   'build-root',
   'build-reset',
   'build-setup',
@@ -33,7 +45,7 @@ it.each([
   'permissions',
   'build-cleanup',
   'current-resolution',
-  'existing-removal',
+  'publish-replacement',
   'publish',
 ])('checks release preparation with fault %s before activation', (fault) => {
   const result = spawnSync('bash', ['test/unit/fixtures/wiki-broker-build-stage.sh', fault], {
@@ -44,7 +56,9 @@ it.each([
   });
   expect(result.status, result.stderr || result.stdout).toBe(0);
   expect(result.stdout).toContain(
-    fault === 'none' ? 'complete release reached activation' : `${fault} failed before stage publication or activation`,
+    ['none', 'replace'].includes(fault)
+      ? 'complete release reached activation'
+      : `${fault} failed before stage publication or activation`,
   );
 });
 

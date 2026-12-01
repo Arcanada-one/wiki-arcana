@@ -13,6 +13,8 @@ from pathlib import Path
 PR_SET_CHILD_SUBREAPER = 36
 TERMINATION_GRACE_SECONDS = 1
 POLL_SECONDS = 0.05
+AT_FDCWD = -100
+RENAME_EXCHANGE = 2
 
 
 def reap_exited():
@@ -50,7 +52,7 @@ def stop_and_reap(children):
         time.sleep(POLL_SECONDS)
 
 
-def run(argv, seconds=None, parent_pid=None):
+def run(argv, seconds=None, parent_pid=None, pass_fds=()):
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
         print("Could not enable broker child reaping", file=sys.stderr)
@@ -72,7 +74,7 @@ def run(argv, seconds=None, parent_pid=None):
     if parent_exited() or interrupted:
         return 128 + (interrupted or signal.SIGTERM)
     deadline = None if seconds is None else time.monotonic() + seconds
-    process = subprocess.Popen(argv, start_new_session=True)
+    process = subprocess.Popen(argv, start_new_session=True, pass_fds=pass_fds)
     try:
         while not interrupted:
             if parent_exited():
@@ -95,8 +97,8 @@ def run(argv, seconds=None, parent_pid=None):
 
 
 def run_locked(directory, parent_pid, argv):
-    # Only the guardian holds this descriptor. A worker cannot close it early
-    # or inadvertently leak it to a process outside the watched tree.
+    # The guardian and its custody process hold the same open description.
+    # The transaction and its workers never receive this descriptor.
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         try:
@@ -104,15 +106,36 @@ def run_locked(directory, parent_pid, argv):
         except BlockingIOError:
             print("another wiki-arcana deployment is running", file=sys.stderr)
             return 1
-        return run(argv, parent_pid=parent_pid)
+        custody = [sys.executable, "-IBS", __file__, "--custody", str(os.getpid()), str(fd), *argv]
+        return run(custody, parent_pid=parent_pid, pass_fds=(fd,))
     finally:
         os.close(fd)
+
+
+def exchange_release(stage, target):
+    # An existing commit-named release remains available even if publishing
+    # its replacement fails. Both paths are on the release filesystem.
+    try:
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError as error:
+        raise OSError("atomic exchange is unavailable on this system") from error
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    if rename(AT_FDCWD, os.fsencode(stage), AT_FDCWD, os.fsencode(target), RENAME_EXCHANGE) != 0:
+        errno = ctypes.get_errno()
+        raise OSError(errno, os.strerror(errno), target)
 
 
 if __name__ == "__main__":
     try:
         if sys.argv[1] == "--lock":
             sys.exit(run_locked(sys.argv[2], int(sys.argv[3]), sys.argv[4:]))
+        if sys.argv[1] == "--custody":
+            # Keep our copy across reaping, without passing it to the shell.
+            os.set_inheritable(int(sys.argv[3]), False)
+            sys.exit(run(sys.argv[4:], parent_pid=int(sys.argv[2])))
+        if sys.argv[1] == "--exchange":
+            exchange_release(sys.argv[2], sys.argv[3])
+            sys.exit(0)
         sys.exit(run(sys.argv[2:], float(sys.argv[1])))
     except OSError as error:
         print(f"Broker supervisor failed: {error}", file=sys.stderr)

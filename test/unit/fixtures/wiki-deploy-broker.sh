@@ -8,6 +8,7 @@ source "$root/deploy/broker/wiki-arcana-deploy"
 if [[ -n "${WIKI_ARCANA_BROKER_TEST_ROOT:-}" ]]; then
   mkdir -p -- "${CHECKOUT%/*}"
   run_bounded() { shift; "$@"; }
+  query_service_jobs() { :; }
   # These identity checks represent an already qualified installation.
   # The transaction fixture exercises first-activation anchor creation and validation.
   if [[ "${BROKER_VERB:-}" == deploy ]]; then

@@ -66,7 +66,9 @@ GitHub authorization
 and loopback service checks require a complete HTTP 200 JSON object.
 Run these commands in a dedicated root shell at the checkout root.
 Drain any in-flight call to the previously installed broker before installation.
-The supervisor holds the broker state directory lock across deploy or rollback.
+The supervisor and an independent custody process jointly hold the broker
+state directory lock across deploy or rollback. The custody process retains
+the lock and drains the transaction tree if the supervisor itself is killed.
 If the calling shell or the transaction shell exits unexpectedly, the
 supervisor retains ownership until its child tree has exited, including
 workers in separate sessions. This uses Linux child subreaping and the
@@ -76,6 +78,11 @@ and the final main-ref read 15 seconds. The command monitor gives descendants
 one second to terminate before killing and reaping them. If these operations
 fail before cutover, the active release and verified ledger stay as they were.
 An interrupted cutover leaves the recovery fence for verified offline rollback.
+Fenced recovery waits for the service manager's jobs for `wiki-arcana.service`
+to finish before changing the current link or sending another restart. An
+unavailable, unrecognized or still-pending job listing leaves the fence in
+place. Service-manager completion is required because a submitted restart
+can continue after its client exits.
 
 ```bash
 set -euo pipefail
@@ -121,6 +128,9 @@ A successful explicit recovery clears the fence. The `rollback` command uses onl
 staged releases and loopback health and identity. It takes the same host lock
 as deploy and may select only the recorded revision or a local ancestor of it.
 Missing or unrelated commits, including a newer staged release, are refused.
+Replacing an existing inactive release uses an atomic directory exchange on
+the release filesystem. If exchange fails or is unavailable, the approved
+release stays at its original path and the broker refuses activation.
 When upgrading and the state file is absent, the broker first requires a
 locally healthy current release reporting the exact matching revision and
 records it before a forward deployment can create a transaction fence.

@@ -53,6 +53,7 @@ fi
 id() { [[ "$*" == -u ]] && echo 0; }
 install() { [[ "$*" == "-d -o root -g root -m 0755 $LOCK_DIR" ]]; }
 run_bounded() { shift; "$@"; }
+query_service_jobs() { :; }
 stat() {
   case "$*" in
     "-c %u:%a -- $VERIFIED_RELEASE") echo '0:600' ;;
