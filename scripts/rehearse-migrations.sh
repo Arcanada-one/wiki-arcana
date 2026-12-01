@@ -86,7 +86,10 @@ vector_minor="${BASH_REMATCH[2]}"
 (( 10#$vector_major > 0 || (10#$vector_major == 0 && 10#$vector_minor >= 8) ))
 printf 'age=%s vector=%s\n' "$age_version" "$vector_version"
 
+# These files share one migrated database. The concurrency spec still overlaps
+# its own connections, without sharing its deliberately conflicting locks with
+# other files running independent registry or storage assertions.
 TEST_REGISTRY_DATABASE_URL="$admin_url" \
 TEST_STORAGE_DATABASE_URL="$runtime_url" \
 TEST_STORAGE_ADMIN_DATABASE_URL="$admin_url" \
-  corepack pnpm test
+  corepack pnpm test --no-file-parallelism
