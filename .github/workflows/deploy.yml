@@ -1,23 +1,44 @@
 name: Deploy
 
-# Prod API deploy to arcana-prod is OPERATOR-GATED (manual dispatch only).
-# push->main runs CI (ci.yml) but MUST NOT auto-deploy the API: the first prod
-# rollout requires a verified wiki_arcana DB backup + the schema v0 migration
-# applied out-of-band. Flip to a push trigger only after the operator confirms
-# that gate is satisfied.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-wiki-arcana
+  group: ${{ github.ref == 'refs/heads/main' && 'deploy-wiki-arcana' || github.run_id }}
   cancel-in-progress: false
 
 jobs:
+  release-readiness:
+    if: github.ref == 'refs/heads/main'
+    # Waiting here leaves production runners available for CI and signing.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Validate the exact deployment ref
+        run: |
+          if [[ "$GITHUB_REF" != 'refs/heads/main' ]]; then
+            echo '::error::Production deployment requires refs/heads/main' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - name: Require signed release candidate and migration rehearsal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/wait-for-release-ci.sh
+
   verify-release:
     name: verify-release
+    needs: [release-readiness]
     runs-on:
       group: arcana-prd-host
       labels: [self-hosted, linux, arcana-prod, arcana-prd-host]
@@ -40,8 +61,12 @@ jobs:
 
   deploy:
     name: deploy-arcana-prod
+    if: github.ref == 'refs/heads/main'
     needs: [verify-release]
     environment: production
+    permissions:
+      actions: read
+      contents: read
     runs-on:
       group: arcana-prd-host
       labels: [self-hosted, linux, arcana-prod, arcana-prd-host]
@@ -55,6 +80,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
           persist-credentials: false
+      - name: Require verified backup and schema baseline evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WIKI_VERIFIED_BACKUP_EVIDENCE: ${{ vars.WIKI_VERIFIED_BACKUP_EVIDENCE }}
+          WIKI_SCHEMA_V0_MIGRATION_EVIDENCE: ${{ vars.WIKI_SCHEMA_V0_MIGRATION_EVIDENCE }}
+        run: bash scripts/verify-production-db-evidence.sh
       - name: Runner broker preflight (A2-457)
         env:
           BROKER_PREFLIGHT_BIN: /usr/local/sbin/wiki-arcana-deploy
