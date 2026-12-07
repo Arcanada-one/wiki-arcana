@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { AppConfigSchema, StorageAdminConfigSchema } from '../../src/config/env.schema.js';
 
 const validEnvironment = {
-  AUTH_ISSUER_URL: 'https://auth.arcanada.one',
+  AUTH_ISSUER_URL: 'https://auth.arcanada.ai',
   AUTH_AUDIENCE: 'https://api.arcanada.wiki',
-  AUTH_JWKS_URL: 'https://auth.arcanada.one/oidc/jwks',
+  AUTH_JWKS_URL: 'https://auth.arcanada.ai/oidc/jwks',
   SCRUTATOR_API_URL: 'https://search.internal.example',
   SCRUTATOR_EMBEDDING_URL: 'https://embedding.internal.example',
   LTM_API_URL: 'https://memory.internal.example',

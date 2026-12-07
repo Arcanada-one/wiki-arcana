@@ -3,7 +3,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createWikiApplication } from '../../src/bootstrap.js';
 import { OidcTokenVerifier } from '../../src/auth/oidc-token-verifier.js';
 
-const issuer = 'https://auth.arcanada.one';
+const issuer = 'https://auth.arcanada.ai';
 const audience = 'https://api.arcanada.wiki';
 const port = Number(process.env.WIKI_FIXTURE_PORT ?? '4110');
 const tokenFile = process.env.WIKI_FIXTURE_TOKEN_FILE;

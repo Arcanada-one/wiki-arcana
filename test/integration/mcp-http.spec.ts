@@ -4,7 +4,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { createWikiApplication } from '../../src/bootstrap.js';
 import { OidcTokenVerifier } from '../../src/auth/oidc-token-verifier.js';
 
-const issuer = 'https://auth.arcanada.one';
+const issuer = 'https://auth.arcanada.ai';
 const audience = 'https://api.arcanada.wiki';
 const initialize = {
   jsonrpc: '2.0',

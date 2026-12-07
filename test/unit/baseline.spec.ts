@@ -5,9 +5,9 @@ import { HealthController } from '../../src/health/health.controller.js';
 describe('server baseline', () => {
   it('binds to loopback on the allocated port by default', () => {
     const config = AppConfigSchema.parse({
-      AUTH_ISSUER_URL: 'https://auth.arcanada.one',
+      AUTH_ISSUER_URL: 'https://auth.arcanada.ai',
       AUTH_AUDIENCE: 'https://api.arcanada.wiki',
-      AUTH_JWKS_URL: 'https://auth.arcanada.one/oidc/jwks',
+      AUTH_JWKS_URL: 'https://auth.arcanada.ai/oidc/jwks',
       SCRUTATOR_API_URL: 'https://search.internal.example',
       SCRUTATOR_EMBEDDING_URL: 'https://embedding.internal.example',
       LTM_API_URL: 'https://memory.internal.example',
@@ -20,9 +20,9 @@ describe('server baseline', () => {
   it('rejects a non-loopback bind', () => {
     expect(() => AppConfigSchema.parse({
       HOST: '0.0.0.0',
-      AUTH_ISSUER_URL: 'https://auth.arcanada.one',
+      AUTH_ISSUER_URL: 'https://auth.arcanada.ai',
       AUTH_AUDIENCE: 'https://api.arcanada.wiki',
-      AUTH_JWKS_URL: 'https://auth.arcanada.one/oidc/jwks',
+      AUTH_JWKS_URL: 'https://auth.arcanada.ai/oidc/jwks',
       SCRUTATOR_API_URL: 'https://search.internal.example',
       SCRUTATOR_EMBEDDING_URL: 'https://embedding.internal.example',
       LTM_API_URL: 'https://memory.internal.example',

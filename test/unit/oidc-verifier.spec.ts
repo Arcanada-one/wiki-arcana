@@ -6,7 +6,7 @@ import {
   type AuthPrincipal,
 } from '../../src/auth/oidc-token-verifier.js';
 
-const issuer = 'https://auth.arcanada.one';
+const issuer = 'https://auth.arcanada.ai';
 const audience = 'https://api.arcanada.wiki';
 let verifier: OidcTokenVerifier;
 let privateKey: CryptoKey;
