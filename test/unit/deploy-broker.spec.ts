@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 
 const root = resolve(import.meta.dirname, '../..');
-const broker = resolve(root, 'deploy/broker/wiki-arcana-deploy');
+const broker = resolve(root, 'test/unit/fixtures/wiki-deploy-broker.sh');
 
 function runBrokerShell(script: string, env: NodeJS.ProcessEnv) {
   return spawnSync('bash', ['-c', script, 'broker-test', broker], {
@@ -64,6 +64,7 @@ function activate(
       '    */version) if [[ "$active" == "$CANDIDATE_SHA" ]]; then printf "%s\\n" "$CANDIDATE_VERSION"; else printf "%s\\n" "$PREVIOUS_VERSION"; fi ;;',
       '    *) return 2 ;;',
       '  esac',
+      '  printf "\\n200"',
       '}',
       'main "$BROKER_VERB" "$CANDIDATE_SHA"',
     ].join('\n');
@@ -126,6 +127,7 @@ describe('wiki-arcana deployment broker', () => {
     ['missing revision', legacyVersion],
     ['null revision', JSON.stringify({ service: 'wiki-arcana', revision: null })],
     ['more than one JSON document', `${wikiVersion(candidateSha)}\n{}`],
+    ['a duplicate version field', `{"service":"wiki-arcana","revision":"${candidateSha}","version":"a","version":"b"}`],
   ])('restores and verifies the predecessor after %s', (_, version) => {
     const result = activate(version);
     expect(result.status).toBe(1);
@@ -137,6 +139,7 @@ describe('wiki-arcana deployment broker', () => {
 
   it.each([
     ['an unhealthy JSON body', '{"status":"starting"}'],
+    ['a non-JSON health value', '{"status":"ok","sample":NaN}'],
     ['an HTTP health failure', ''],
   ])('restores the predecessor after %s', (_, candidateHealth) => {
     const result = activate(wikiVersion(candidateSha), { candidateHealth });

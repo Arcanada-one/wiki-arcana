@@ -6,6 +6,7 @@ export PATH
 source "$(dirname -- "${BASH_SOURCE[0]}")/access-probes.sh"
 
 readonly BROKER_PATH='/usr/local/sbin/wiki-arcana-deploy'
+readonly DECODER_DIR='/usr/local/lib/wiki-arcana-deploy'
 readonly SUDOERS_PATH='/etc/sudoers.d/wiki-arcana-deploy'
 readonly BUILD_USER='wiki-arcana-build'
 readonly RUNNER_USER='ci-runner-deploy'
@@ -15,6 +16,7 @@ readonly ENVIRONMENT_FILE='/etc/wiki-arcana/environment'
 require_access_probe_binaries || exit 1
 command -v visudo >/dev/null || { echo 'visudo is required' >&2; exit 1; }
 command -v jq >/dev/null || { echo 'jq is required for release identity verification' >&2; exit 1; }
+command -v python3 >/dev/null || { echo 'python3 is required for release identity verification' >&2; exit 1; }
 id "$RUNNER_USER" >/dev/null 2>&1 || { echo 'ci-runner-deploy account is required' >&2; exit 1; }
 [[ -f "$ENVIRONMENT_FILE" ]] || { echo 'wiki-arcana environment file is required for access verification' >&2; exit 1; }
 
@@ -53,6 +55,9 @@ install -d -o root -g root -m 0755 /var/lib/wiki-arcana-deploy
 install -d -o root -g root -m 0755 /var/lib/wiki-arcana-deploy/build
 install -d -o root -g wiki-arcana -m 0755 /srv/apps/wiki-arcana
 install -d -o root -g wiki-arcana -m 0755 /srv/apps/wiki-arcana/releases
+install -d -o root -g root -m 0755 "$DECODER_DIR"
+install -o root -g root -m 0644 "$(dirname -- "${BASH_SOURCE[0]}")/decode-http-json.py" "$DECODER_DIR/decode-http-json.py"
+install -o root -g root -m 0644 "$(dirname -- "${BASH_SOURCE[0]}")/run-bounded.py" "$DECODER_DIR/run-bounded.py"
 install -o root -g root -m 0755 "$(dirname -- "${BASH_SOURCE[0]}")/wiki-arcana-deploy" "$BROKER_PATH"
 
 sudoers_tmp="$(mktemp /etc/sudoers.d/.wiki-arcana-deploy.XXXXXX)"
@@ -69,7 +74,10 @@ visudo -cf "$SUDOERS_PATH"
 
 for broker_verb in deploy health rollback status; do
   case "$broker_verb" in
-    deploy|rollback)
+    deploy)
+      probe_args=("$BROKER_PATH" "$broker_verb" 0000000000000000000000000000000000000000 push)
+      ;;
+    rollback)
       probe_args=("$BROKER_PATH" "$broker_verb" 0000000000000000000000000000000000000000)
       ;;
     health|status)

@@ -1,23 +1,51 @@
 name: Deploy
 
-# Prod API deploy to arcana-prod is OPERATOR-GATED (manual dispatch only).
-# push->main runs CI (ci.yml) but MUST NOT auto-deploy the API: the first prod
-# rollout requires a verified wiki_arcana DB backup + the schema v0 migration
-# applied out-of-band. Flip to a push trigger only after the operator confirms
-# that gate is satisfied.
+# When Root enables WIKI_AUTO_DEPLOY_ENABLED, pushes to main deploy after
+# successful CI for the same commit.
+# Manual dispatch remains available for recovery.
+# A verified production DB backup restore and applied schema v0 remain
+# rollout preconditions for that opt-in. CI rehearses a fixture migration.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: deploy-wiki-arcana
-  cancel-in-progress: false
-
 jobs:
+  release-readiness:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.WIKI_AUTO_DEPLOY_ENABLED == 'true')
+    # Leave the self-hosted production runners available for CI and signing.
+    runs-on: [self-hosted, linux, ci-general]
+    timeout-minutes: 55
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      authorized: ${{ steps.ready.outputs.authorized }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          persist-credentials: false
+      - name: Require exact main-push CI
+        id: ready
+        env:
+          WIKI_AUTO_DEPLOY_ENABLED: ${{ vars.WIKI_AUTO_DEPLOY_ENABLED }}
+          WIKI_STEP_CREDENTIAL: ${{ github.token }}
+        run: |
+          set +x
+          set +a
+          declare +x wiki_credential="$WIKI_STEP_CREDENTIAL"
+          unset WIKI_STEP_CREDENTIAL GH_TOKEN GITHUB_TOKEN ACTIONS_RUNTIME_TOKEN OPSBOT_API_KEY OPSBOT_API_KEY_FALLBACK OPSBOT_KEY
+          printf '%s\n' "$wiki_credential" | bash scripts/ci/wiki-release-readiness.sh
+
   verify-release:
     name: verify-release
+    needs: [release-readiness]
+    if: >-
+      ${{ !cancelled() && needs.release-readiness.result == 'success' &&
+      needs.release-readiness.outputs.authorized == 'true' }}
     runs-on:
       group: arcana-prd-host
       labels: [self-hosted, linux, arcana-prod, arcana-prd-host]
@@ -42,6 +70,10 @@ jobs:
     name: deploy-arcana-prod
     needs: [verify-release]
     environment: production
+    concurrency:
+      group: deploy-wiki-arcana
+      queue: max
+      cancel-in-progress: false
     runs-on:
       group: arcana-prd-host
       labels: [self-hosted, linux, arcana-prod, arcana-prd-host]
@@ -59,15 +91,6 @@ jobs:
         env:
           BROKER_PREFLIGHT_BIN: /usr/local/sbin/wiki-arcana-deploy
         run: scripts/ci/runner-broker-preflight.sh
-      - name: Resolve Ops Bot key from Vault with network-only fallback
-        id: ops-key
-        env:
-          OPSBOT_API_KEY_FALLBACK: ${{ secrets.OPSBOT_API_KEY }}
-        run: |
-          set -euo pipefail
-          key="$(scripts/ci-resolve-ops-key.sh)"
-          echo "::add-mask::$key"
-          echo "OPSBOT_KEY=$key" >> "$GITHUB_ENV"
       - name: Pre-deploy host checks
         uses: Arcanada-one/datarim/.github/actions/preflight-check@2ef3dc606919c1b82c5fb440b49519f7f2a1e293  # v4.12.9
         with:
@@ -87,40 +110,28 @@ jobs:
           # 'true' once /srv/apps/wiki-arcana/.env (VAULT_ROLE_ID/SECRET_ID) exists.
           ops-bot-emit: 'false'
           ops-bot-url: https://ops.arcanada.ai/events
-          ops-bot-key: ${{ env.OPSBOT_KEY }}
           severity-overrides: ${{ vars.PREFLIGHT_ARCANA_PROD_OVERRIDES_JSON }}
       - name: Deploy immutable commit to local production host
-        run: sudo -n /usr/local/sbin/wiki-arcana-deploy deploy "${GITHUB_SHA}"
-      - name: Post-deploy health
+        id: activation
+        env:
+          WIKI_STEP_CREDENTIAL: ${{ github.token }}
         run: |
-          set -euo pipefail
-          # Retry the health probe: systemctl restart returns before the Node
-          # service has finished binding :4110, so a single immediate curl races
-          # the restart and fails spuriously. Poll up to ~20s before giving up.
-          for attempt in $(seq 1 10); do
-            if curl -fsS --max-time 5 http://127.0.0.1:4110/health >/dev/null; then
-              break
-            fi
-            if [ "$attempt" -eq 10 ]; then
-              echo "::error::wiki-arcana did not become healthy on :4110 within ~20s" >&2
-              exit 1
-            fi
-            sleep 2
-          done
-          curl -fsS --max-time 5 http://127.0.0.1:4110/health
-          if [[ ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]] ||
-            ! curl -fsS --max-time 5 http://127.0.0.1:4110/version |
-              jq -es --arg revision "$GITHUB_SHA" 'length == 1 and .[0].revision == $revision' >/dev/null; then
-            echo "::error::wiki-arcana /version did not report deployed revision $GITHUB_SHA" >&2
-            exit 1
-          fi
-          echo "wiki-arcana running revision: $GITHUB_SHA"
+          set +x
+          set +a
+          declare +x wiki_credential="$WIKI_STEP_CREDENTIAL"
+          unset WIKI_STEP_CREDENTIAL GH_TOKEN GITHUB_TOKEN ACTIONS_RUNTIME_TOKEN OPSBOT_API_KEY OPSBOT_API_KEY_FALLBACK OPSBOT_KEY
+          printf '%s\n' "$wiki_credential" | bash scripts/ci/wiki-release-activation.sh
+      - name: Post-deploy health
+        if: steps.activation.outputs.superseded != 'true'
+        run: bash scripts/ci/wiki-post-deploy-health.sh
       - name: Emit deduplicated fatal evidence
-        if: failure() && env.OPSBOT_KEY != ''
+        if: failure()
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WIKI_STEP_CREDENTIAL: ${{ secrets.OPSBOT_API_KEY }}
         run: |
-          set -euo pipefail
-          payload="$(jq -cn --arg run "$RUN_URL" '{category:"fatal",agent:"wiki-arcana",title:"Wiki Arcana deploy failed",body:("Run: " + $run),dedup_key:"wiki-arcana-deploy-failed"}')"
-          printf '%s' "$payload" | curl -fsS --max-time 10 -X POST https://ops.arcanada.ai/events \
-            -H "Authorization: Bearer $OPSBOT_KEY" -H 'Content-Type: application/json' --data-binary @-
+          set +x
+          set +a
+          declare +x wiki_credential="${WIKI_STEP_CREDENTIAL:-}"
+          unset WIKI_STEP_CREDENTIAL GH_TOKEN GITHUB_TOKEN ACTIONS_RUNTIME_TOKEN OPSBOT_API_KEY OPSBOT_API_KEY_FALLBACK OPSBOT_KEY
+          printf '%s\n' "$wiki_credential" | bash scripts/ci/wiki-deploy-notify.sh

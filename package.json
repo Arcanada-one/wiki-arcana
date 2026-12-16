@@ -43,6 +43,7 @@
     "@types/node": "26.6.6",
     "@types/pg": "8.23.1",
     "eslint": "9.39.2",
+    "js-yaml": "4.3.2",
     "prisma": "7.10.1",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
