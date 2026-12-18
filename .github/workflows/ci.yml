@@ -24,7 +24,7 @@ jobs:
     name: fork-policy
     # Job-level full_name guard (coworker/output-guard pattern): do not schedule on fork PRs.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, linux, arcana-prod]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     steps:
       - name: Reject untrusted fork execution on self-hosted infrastructure
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == true
@@ -39,7 +39,7 @@ jobs:
     name: policy-and-manifests
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [fork-policy]
-    runs-on: [self-hosted, linux, arcana-prod]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
@@ -70,7 +70,7 @@ jobs:
     name: gitleaks
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [fork-policy]
-    runs-on: [self-hosted, linux, ci-general]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
@@ -91,7 +91,7 @@ jobs:
     name: lint-typecheck-test-build
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [fork-policy]
-    runs-on: [self-hosted, linux, arcana-prod]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
@@ -116,7 +116,7 @@ jobs:
     name: production-storage-image-migration-rehearsal
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [fork-policy]
-    runs-on: [self-hosted, linux, ci-general]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     timeout-minutes: 45
     env:
       PG_IMAGE: wiki-arcana-storage-ci:${{ github.run_id }}-${{ github.run_attempt }}
@@ -151,7 +151,7 @@ jobs:
     # job needs neither Docker nor a ghcr.io image pull (the zizmor-action image
     # pull was denied on that pool, wiki-arcana#60). Same audit scope as before:
     # zizmor 1.27.0, offline, auditor persona, min severity high, GitHub annotations.
-    runs-on: [self-hosted, linux, ci-general]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
@@ -179,7 +179,7 @@ jobs:
     name: network-exposure
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [fork-policy]
-    runs-on: [self-hosted, linux, arcana-prod]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
@@ -194,7 +194,7 @@ jobs:
     name: signed-release-candidate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [policy, secret-scan, quality, workflow-security, network-exposure, migration-rehearsal]
-    runs-on: [self-hosted, linux, arcana-prod]
+    runs-on: [self-hosted, Linux, X64, public-ci-host]
     permissions:
       contents: read
       id-token: write
