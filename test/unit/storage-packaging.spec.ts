@@ -19,11 +19,12 @@ const debianSnapshot = '20260505T000000Z';
 const postgresServerDevVersion = '18.4-1.pgdg12+1';
 
 describe('storage image packaging contract', () => {
-  it('rehearses migrations with the production storage image definition', () => {
+  it('keeps the Docker-requiring storage rehearsal out of public CI and the image definition in compose', () => {
     const workflow = readFileSync(ciWorkflowPath, 'utf8');
     const compose = readFileSync(composePath, 'utf8');
 
-    expect(workflow).toContain('docker build --file deploy/storage/Dockerfile --tag "$PG_IMAGE" .');
+    expect(workflow).not.toContain('docker build');
+    expect(workflow).not.toContain('arcana-ci-general-host');
     expect(compose).toContain('dockerfile: deploy/storage/Dockerfile');
   });
 
