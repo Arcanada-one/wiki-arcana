@@ -4,3 +4,5 @@ self-hosted-runner:
     - arcana-prd-host
     - ci-general
     - docker
+    - public-ci-host
+    - arcana-ci-general-host
