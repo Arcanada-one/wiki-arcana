@@ -29,6 +29,14 @@ See `SECURITY.md` for reporting and `docs/reference/rbac-levels.md` for the acce
 - Run deployment only from a protected default-branch event on self-hosted infrastructure.
 - Keep repository secrets out of forked pull-request jobs.
 
+## About
+
+Wiki Arcana is a project of the Laboratory of Autonomous Systems and Technologies (LAST), Arcanada: <https://arcanada.ai/en/>. Contact: mail@arcanada.ai.
+
+Status: In development (Phase 1), as shown on the [project page](https://arcanada.ai/en/ecosystem/wiki-arcana).
+
+Product website: <https://arcanada.wiki/en/>.
+
 ## License
 
 MIT
